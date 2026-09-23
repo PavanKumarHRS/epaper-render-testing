@@ -403,131 +403,9 @@ function App() {
   //   return res.data;
   // };
 
-  // const pollJobStatus = async (jobId, tokenId) => {
-  //   const maxTries = 90;      // ~3 minutes
-  //   const interval = 2000;    // 2 seconds
-  //
-  //   for (let i = 0; i < maxTries; i++) {
-  //     if (stopRef.current) {
-  //       throw new Error('Stopped by user');
-  //     }
-  //
-  //     await new Promise((r) => setTimeout(r, interval));
-  //
-  //     try {
-  //       const res = await axios.get(`${API}/api/ble/status/${jobId}`, {
-  //         timeout: 8000,
-  //       });
-  //
-  //       const job = res.data?.data;
-  //       if (!job) continue;
-  //
-  //       const stage = job.stage || '';
-  //       const message = job.message || stage;
-  //
-  //       // Live status mapping
-  //       let displayMsg = message;
-  //       if (stage === 'pending_scan') displayMsg = 'Scanning...';
-  //       else if (stage === 'connecting') displayMsg = 'Connecting...';
-  //       else if (stage === 'connected') displayMsg = 'Connected';
-  //       else if (stage === 'sending') displayMsg = 'Sending data...';
-  //       else if (stage === 'done') displayMsg = 'Success';
-  //       else if (stage === 'failed') displayMsg = message || 'Failed';
-  //
-  //       setBleStatus({
-  //         state:
-  //             stage === 'done'
-  //                 ? 'success'
-  //                 : stage === 'failed'
-  //                     ? 'failed'
-  //                     : 'sending',
-  //         message: `${tokenId}: ${displayMsg}`,
-  //       });
-  //
-  //       if (stage === 'done') {
-  //         return { success: true, message: job.message || 'Success' };
-  //       }
-  //
-  //       if (stage === 'failed') {
-  //         throw new Error(job.message || 'BLE failed');
-  //       }
-  //     } catch (err) {
-  //       // ignore temporary network errors while polling
-  //       console.warn('Poll error:', err.message);
-  //     }
-  //   }
-  //
-  //   throw new Error('Timeout waiting for BLE result');
-  // };
-  //
-  //
-  // const sendBleHex = async (form) => {
-  //   const tokenId = (form.buffet_id || form.displayId || '').trim();
-  //   if (!tokenId) {
-  //     throw new Error('Token / buffet id required (e.g. TS1)');
-  //   }
-  //
-  //   const allergens = form.allergens?.length
-  //       ? form.allergens.map((a) => String(a).trim().toUpperCase())
-  //       : parseContents(form.contents);
-  //
-  //   const fmt = loadFormat();
-  //
-  //   const { hex, length } = await generateImageAndHex(
-  //       {
-  //         name: form.name || form.itemName || '',
-  //         itemName: form.name || form.itemName || '',
-  //         description: form.description || '',
-  //         calories: form.calories || '',
-  //         calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
-  //         contents: form.contents || allergens.join(', '),
-  //         allergens,
-  //       },
-  //       {
-  //         displaySize: displaySize || '3.52',
-  //         ...fmt,
-  //         calSize: fmt.calories_size,
-  //       }
-  //   );
-  //
-  //   if (
-  //       !hex?.startsWith('start#') ||
-  //       !hex?.endsWith('#end') ||
-  //       !hex.includes('2A')
-  //   ) {
-  //     throw new Error(`BAD HEX length=${hex?.length}`);
-  //   }
-  //   if (displaySize === '3.52' && length !== 43212) {
-  //     throw new Error(`BAD LENGTH ${length} (expected 43212)`);
-  //   }
-  //
-  //   // 1. Create job on backend
-  //   const res = await axios.post(
-  //       `${API}/api/ble/send-hex`,
-  //       {
-  //         token_id: tokenId,
-  //         hex_data: hex,
-  //         product_id: form.Id || editingProduct?.Id || null,
-  //       },
-  //       { timeout: 30000 }
-  //   );
-  //
-  //   if (!res.data?.success) {
-  //     throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
-  //   }
-  //
-  //   const jobId = res.data.job_id;
-  //
-  //   // 2. Poll job status and show live progress
-  //   return await pollJobStatus(jobId, tokenId);
-  // };
-
-  // ====================== NEW BLE FLOW ======================
-
-  const pollJobStatus = async (jobId, tokenId, form) => {
+  const pollJobStatus = async (jobId, tokenId) => {
     const maxTries = 90;      // ~3 minutes
     const interval = 2000;    // 2 seconds
-    let hexAttached = false;
 
     for (let i = 0; i < maxTries; i++) {
       if (stopRef.current) {
@@ -549,19 +427,12 @@ function App() {
 
         // Live status mapping
         let displayMsg = message;
-        if (stage === 'pending_scan' || stage === 'connecting') {
-          displayMsg = 'Scanning...';
-        } else if (stage === 'connected') {
-          displayMsg = 'Connected';
-        } else if (stage === 'waiting_hex') {
-          displayMsg = 'Preparing data...';
-        } else if (stage === 'sending') {
-          displayMsg = 'Sending data...';
-        } else if (stage === 'done') {
-          displayMsg = 'Success';
-        } else if (stage === 'failed') {
-          displayMsg = message || 'Failed';
-        }
+        if (stage === 'pending_scan') displayMsg = 'Scanning...';
+        else if (stage === 'connecting') displayMsg = 'Connecting...';
+        else if (stage === 'connected') displayMsg = 'Connected';
+        else if (stage === 'sending') displayMsg = 'Sending data...';
+        else if (stage === 'done') displayMsg = 'Success';
+        else if (stage === 'failed') displayMsg = message || 'Failed';
 
         setBleStatus({
           state:
@@ -573,69 +444,6 @@ function App() {
           message: `${tokenId}: ${displayMsg}`,
         });
 
-        // When Pi is connected → generate hex and attach it
-        if (stage === 'connected' && !hexAttached) {
-          hexAttached = true;
-          setBleStatus({
-            state: 'sending',
-            message: `${tokenId}: Generating image...`,
-          });
-
-          try {
-            const allergens = form.allergens?.length
-                ? form.allergens.map((a) => String(a).trim().toUpperCase())
-                : parseContents(form.contents);
-
-            const fmt = loadFormat();
-
-            const { hex, length } = await generateImageAndHex(
-                {
-                  name: form.name || form.itemName || '',
-                  itemName: form.name || form.itemName || '',
-                  description: form.description || '',
-                  calories: form.calories || '',
-                  calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
-                  contents: form.contents || allergens.join(', '),
-                  allergens,
-                },
-                {
-                  displaySize: displaySize || '3.52',
-                  ...fmt,
-                  calSize: fmt.calories_size,
-                }
-            );
-
-            if (
-                !hex?.startsWith('start#') ||
-                !hex?.endsWith('#end') ||
-                !hex.includes('2A')
-            ) {
-              throw new Error(`BAD HEX length=${hex?.length}`);
-            }
-            if (displaySize === '3.52' && length !== 43212) {
-              throw new Error(`BAD LENGTH ${length} (expected 43212)`);
-            }
-
-            // Attach hex to the job
-            await axios.post(
-                `${API}/api/ble/attach-hex`,
-                {
-                  job_id: jobId,
-                  hex_data: hex,
-                },
-                { timeout: 15000 }
-            );
-
-            setBleStatus({
-              state: 'sending',
-              message: `${tokenId}: Data ready, sending...`,
-            });
-          } catch (err) {
-            console.error('Hex generation/attach failed:', err);
-            throw new Error(err.message || 'Failed to generate image');
-          }
-        }
-
         if (stage === 'done') {
           return { success: true, message: job.message || 'Success' };
         }
@@ -644,9 +452,7 @@ function App() {
           throw new Error(job.message || 'BLE failed');
         }
       } catch (err) {
-        if (err.message?.includes('Stopped') || err.message?.includes('Failed to generate')) {
-          throw err;
-        }
+        // ignore temporary network errors while polling
         console.warn('Poll error:', err.message);
       }
     }
@@ -661,29 +467,59 @@ function App() {
       throw new Error('Token / buffet id required (e.g. TS1)');
     }
 
-    // 1. Start job (only send device name)
+    const allergens = form.allergens?.length
+        ? form.allergens.map((a) => String(a).trim().toUpperCase())
+        : parseContents(form.contents);
+
+    const fmt = loadFormat();
+
+    const { hex, length } = await generateImageAndHex(
+        {
+          name: form.name || form.itemName || '',
+          itemName: form.name || form.itemName || '',
+          description: form.description || '',
+          calories: form.calories || '',
+          calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
+          contents: form.contents || allergens.join(', '),
+          allergens,
+        },
+        {
+          displaySize: displaySize || '3.52',
+          ...fmt,
+          calSize: fmt.calories_size,
+        }
+    );
+
+    if (
+        !hex?.startsWith('start#') ||
+        !hex?.endsWith('#end') ||
+        !hex.includes('2A')
+    ) {
+      throw new Error(`BAD HEX length=${hex?.length}`);
+    }
+    if (displaySize === '3.52' && length !== 43212) {
+      throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+    }
+
+    // 1. Create job on backend
     const res = await axios.post(
-        `${API}/api/ble/start`,
+        `${API}/api/ble/send-hex`,
         {
           token_id: tokenId,
+          hex_data: hex,
           product_id: form.Id || editingProduct?.Id || null,
         },
-        { timeout: 15000 }
+        { timeout: 30000 }
     );
 
     if (!res.data?.success) {
-      throw new Error(res.data?.error || res.data?.message || 'Failed to start job');
+      throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
     }
 
     const jobId = res.data.job_id;
 
-    setBleStatus({
-      state: 'sending',
-      message: `${tokenId}: Waiting for Pi...`,
-    });
-
-    // 2. Poll + generate hex after connected
-    return await pollJobStatus(jobId, tokenId, form);
+    // 2. Poll job status and show live progress
+    return await pollJobStatus(jobId, tokenId);
   };
 
   const handleSave = async (form, sendAlso = false) => {
