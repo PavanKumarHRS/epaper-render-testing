@@ -2717,27 +2717,6 @@ function App() {
     setFormatOpen(false);
   }
 
-  // async function refreshFormatPreview(fmt) {
-  //   await loadAppFonts();
-  //   const { dataUrl } = await generateImageAndHex(
-  //       {
-  //         name: 'Chicken Tikka',
-  //         itemName: 'Chicken Tikka',
-  //         description: 'Tender chicken in spices',
-  //         calories: '250',
-  //         calories_unit: fmt.calories_unit || 'gm',
-  //         allergens: ['BEEF', 'CHILLI', 'FISH', 'EGGS'],
-  //       },
-  //       {
-  //         displaySize: displaySize || '3.52',
-  //         name_font: fmt.name_font,
-  //         desc_font: fmt.desc_font,
-  //         calories_font: fmt.calories_font,
-  //       }
-  //   );
-  //   setFormatPreview(dataUrl + `#${Date.now()}`); // bust cache
-  // }
-
   async function refreshFormatPreview(fmt) {
     await loadAppFonts();
 
@@ -2991,6 +2970,123 @@ function App() {
     }
   };
 
+  // const sendBleHex = async (form) => {
+  //   const tokenId = (form.buffet_id || form.displayId || '').trim();
+  //   if (!tokenId) {
+  //     throw new Error('Token / buffet id required (e.g. TS1)');
+  //   }
+  //
+  //   const allergens = form.allergens?.length
+  //       ? form.allergens.map((a) => String(a).trim().toUpperCase())
+  //       : parseContents(form.contents);
+  //
+  //   // use saved format fonts/sizes
+  //   const fmt = loadFormat();
+  //
+  //   const { hex, length } = await generateImageAndHex(
+  //       {
+  //         name: form.name || form.itemName || '',
+  //         itemName: form.name || form.itemName || '',
+  //         description: form.description || '',
+  //         calories: form.calories || '',
+  //         calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
+  //         contents: form.contents || allergens.join(', '),
+  //         allergens,
+  //       },
+  //       {
+  //         displaySize: displaySize || '3.52',
+  //         ...fmt,
+  //         calSize: fmt.calories_size,
+  //       }
+  //   );
+  //
+  //   if (
+  //       !hex?.startsWith('start#') ||
+  //       !hex?.endsWith('#end') ||
+  //       !hex.includes('2A')
+  //   ) {
+  //     throw new Error(`BAD HEX length=${hex?.length}`);
+  //   }
+  //   if (displaySize === '3.52' && length !== 43212) {
+  //     throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+  //   }
+  //
+  //   const res = await axios.post(
+  //       `${API}/api/ble/send-hex`,
+  //       {
+  //         token_id: tokenId,
+  //         hex_data: hex,
+  //         product_id: form.Id || editingProduct?.Id || null,
+  //       },
+  //       { timeout: 180000 }
+  //   );
+  //
+  //   if (!res.data?.success) {
+  //     throw new Error(
+  //         res.data?.error || res.data?.message || 'BLE send failed'
+  //     );
+  //   }
+  //   return res.data;
+  // };
+
+  const pollJobStatus = async (jobId, tokenId) => {
+    const maxTries = 90;      // ~3 minutes
+    const interval = 2000;    // 2 seconds
+
+    for (let i = 0; i < maxTries; i++) {
+      if (stopRef.current) {
+        throw new Error('Stopped by user');
+      }
+
+      await new Promise((r) => setTimeout(r, interval));
+
+      try {
+        const res = await axios.get(`${API}/api/ble/status/${jobId}`, {
+          timeout: 8000,
+        });
+
+        const job = res.data?.data;
+        if (!job) continue;
+
+        const stage = job.stage || '';
+        const message = job.message || stage;
+
+        // Live status mapping
+        let displayMsg = message;
+        if (stage === 'pending_scan') displayMsg = 'Scanning...';
+        else if (stage === 'connecting') displayMsg = 'Connecting...';
+        else if (stage === 'connected') displayMsg = 'Connected';
+        else if (stage === 'sending') displayMsg = 'Sending data...';
+        else if (stage === 'done') displayMsg = 'Success';
+        else if (stage === 'failed') displayMsg = message || 'Failed';
+
+        setBleStatus({
+          state:
+              stage === 'done'
+                  ? 'success'
+                  : stage === 'failed'
+                      ? 'failed'
+                      : 'sending',
+          message: `${tokenId}: ${displayMsg}`,
+        });
+
+        if (stage === 'done') {
+          return { success: true, message: job.message || 'Success' };
+        }
+
+        if (stage === 'failed') {
+          throw new Error(job.message || 'BLE failed');
+        }
+      } catch (err) {
+        // ignore temporary network errors while polling
+        console.warn('Poll error:', err.message);
+      }
+    }
+
+    throw new Error('Timeout waiting for BLE result');
+  };
+
+
   const sendBleHex = async (form) => {
     const tokenId = (form.buffet_id || form.displayId || '').trim();
     if (!tokenId) {
@@ -3001,7 +3097,6 @@ function App() {
         ? form.allergens.map((a) => String(a).trim().toUpperCase())
         : parseContents(form.contents);
 
-    // use saved format fonts/sizes
     const fmt = loadFormat();
 
     const { hex, length } = await generateImageAndHex(
@@ -3032,6 +3127,7 @@ function App() {
       throw new Error(`BAD LENGTH ${length} (expected 43212)`);
     }
 
+    // 1. Create job on backend
     const res = await axios.post(
         `${API}/api/ble/send-hex`,
         {
@@ -3039,15 +3135,17 @@ function App() {
           hex_data: hex,
           product_id: form.Id || editingProduct?.Id || null,
         },
-        { timeout: 180000 }
+        { timeout: 30000 }
     );
 
     if (!res.data?.success) {
-      throw new Error(
-          res.data?.error || res.data?.message || 'BLE send failed'
-      );
+      throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
     }
-    return res.data;
+
+    const jobId = res.data.job_id;
+
+    // 2. Poll job status and show live progress
+    return await pollJobStatus(jobId, tokenId);
   };
 
   const handleSave = async (form, sendAlso = false) => {
