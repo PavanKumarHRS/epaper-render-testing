@@ -2175,7 +2175,7 @@ async function drawProductCanvas(product, displaySize, options = {}) {
     canvas.height = height;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-    ctx.fillStyle = '#ff0000';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
 
     const name = product.name || product.itemName || '';
