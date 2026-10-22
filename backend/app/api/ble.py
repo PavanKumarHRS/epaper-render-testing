@@ -1,175 +1,9 @@
-# #dbus and logs
-
-# from fastapi import APIRouter
-# from pydantic import BaseModel
-# from typing import Optional
-# import os
-# import sqlite3
-
-# from app.services.ble_sender import create_job, get_job, send_hex_to_device
-
-# router = APIRouter(prefix="/api/ble", tags=["ble"])
-
-# BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-# DB_PATH = os.path.join(BASE_DIR, "data", "threecolor.db")
-
-
-# class SendHexRequest(BaseModel):
-#     token_id: str
-#     hex_data: str
-#     product_id: Optional[int] = None
-
-
-# def payload_to_bytes(hex_data: str) -> bytes:
-#     """
-#     threeColor: start#{black}2A{red}#end → ASCII (do NOT fromhex whole string).
-#     Plain hex → bytes.fromhex.
-#     """
-#     data = (hex_data or "").strip()
-#     if not data:
-#         return b""
-
-#     if data.startswith("start#") and data.endswith("#end"):
-#         return data.encode("ascii")
-
-#     cleaned = (
-#         data.replace(" ", "")
-#         .replace("\n", "")
-#         .replace("\r", "")
-#         .replace("\t", "")
-#     )
-#     return bytes.fromhex(cleaned)
-
-
-# def update_send_status(
-#     *,
-#     status: str,
-#     product_id: Optional[int] = None,
-#     token_id: Optional[str] = None,
-# ) -> None:
-#     if status not in ("success", "failed", "pending"):
-#         return
-#     if product_id is None and not token_id:
-#         return
-
-#     try:
-#         conn = sqlite3.connect(DB_PATH, timeout=10.0)
-#         try:
-#             if product_id is not None:
-#                 cur = conn.execute(
-#                     "UPDATE products SET send_status=? WHERE Id=?",
-#                     (status, product_id),
-#                 )
-#             else:
-#                 cur = conn.execute(
-#                     "UPDATE products SET send_status=? WHERE displayId=?",
-#                     (status, token_id),
-#                 )
-#             conn.commit()
-#             if cur.rowcount == 0:
-#                 print(
-#                     f"[BLE] DB warn: no row updated status={status} "
-#                     f"product_id={product_id} token={token_id}",
-#                     flush=True,
-#                 )
-#         finally:
-#             conn.close()
-#     except Exception as e:
-#         print(f"[BLE] DB update send_status failed: {e}", flush=True)
-
-
-# @router.post("/send-hex")
-# async def send_hex(req: SendHexRequest):
-#     if not req.token_id or not str(req.token_id).strip():
-#         return {"success": False, "error": "token_id required"}
-
-#     if not req.hex_data or not str(req.hex_data).strip():
-#         return {"success": False, "error": "hex_data required"}
-
-#     hex_str = req.hex_data.strip()
-#     token_id = req.token_id.strip()
-
-#     if hex_str.startswith("start#") and hex_str.endswith("#end"):
-#         if "2A" not in hex_str:
-#             return {
-#                 "success": False,
-#                 "error": "Invalid threeColor hex (missing 2A separator)",
-#             }
-
-#     job_id = create_job(token_id)
-
-#     update_send_status(
-#         status="pending",
-#         product_id=req.product_id,
-#         token_id=token_id,
-#     )
-
-#     try:
-#         raw = payload_to_bytes(hex_str)
-#     except ValueError as e:
-#         update_send_status(
-#             status="failed",
-#             product_id=req.product_id,
-#             token_id=token_id,
-#         )
-#         return {"success": False, "error": f"Invalid hex data: {e}"}
-
-#     if not raw:
-#         update_send_status(
-#             status="failed",
-#             product_id=req.product_id,
-#             token_id=token_id,
-#         )
-#         return {"success": False, "error": "Empty payload"}
-
-#     print(f"[BLE] POST send-hex token={token_id!r} bytes={len(raw)}", flush=True)
-
-#     result = await send_hex_to_device(job_id, token_id, raw)
-
-#     ok = bool(result.get("success"))
-#     status = "success" if ok else "failed"
-
-#     update_send_status(
-#         status=status,
-#         product_id=req.product_id,
-#         token_id=token_id,
-#     )
-
-#     if ok:
-#         return {
-#             "success": True,
-#             "token_id": token_id,
-#             "job_id": job_id,
-#             "bytes": result.get("bytes", len(raw)),
-#             "chars": len(hex_str),
-#             "mac": result.get("mac"),
-#             "message": result.get("message") or "Transfer complete",
-#             "send_status": status,
-#         }
-
-#     return {
-#         "success": False,
-#         "token_id": token_id,
-#         "job_id": job_id,
-#         "error": result.get("message") or "BLE send failed",
-#         "mac": result.get("mac"),
-#         "send_status": status,
-#     }
-
-
-# @router.get("/status/{job_id}")
-# def ble_status(job_id: str):
-#     job = get_job(job_id)
-#     if not job:
-#         return {"success": False, "error": "Job not found"}
-#     return {"success": True, "data": job}
-
-
 from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Optional
 import os
 import sqlite3
+from app.services.image_hex_6color import generate_6color_demo_hex
 
 from app.services.ble_sender import (
     create_job,
@@ -185,10 +19,16 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 DB_PATH = os.path.join(BASE_DIR, "data", "threecolor.db")
 
 
+# class SendHexRequest(BaseModel):
+#     token_id: str
+#     hex_data: str
+#     product_id: Optional[int] = None
+
 class SendHexRequest(BaseModel):
     token_id: str
-    hex_data: str
+    hex_data: Optional[str] = None
     product_id: Optional[int] = None
+    display_size: Optional[str] = "3.52"
 
 
 class ConnectStatusRequest(BaseModel):
@@ -236,28 +76,72 @@ def update_send_status(
 
 # ====================== FRONTEND APIs ======================
 
+# @router.post("/send-hex")
+# async def send_hex(req: SendHexRequest):
+#     """Frontend calls this. We only create a job. ESP will do the real work."""
+#     if not req.token_id or not str(req.token_id).strip():
+#         return {"success": False, "error": "token_id required"}
+#
+#     if not req.hex_data or not str(req.hex_data).strip():
+#         return {"success": False, "error": "hex_data required"}
+#
+#     token_id = req.token_id.strip()
+#     hex_str = req.hex_data.strip()
+#
+#     job_id = create_job(token_id=token_id, hex_data=hex_str, product_id=req.product_id)
+#
+#     update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
+#
+#     print(f"[BLE] Job created → {job_id} | token={token_id}", flush=True)
+#
+#     return {
+#         "success": True,
+#         "job_id": job_id,
+#         "token_id": token_id,
+#         "message": "Job created. Waiting for ESP...",
+#         "send_status": "pending",
+#     }
+
+
 @router.post("/send-hex")
 async def send_hex(req: SendHexRequest):
-    """Frontend calls this. We only create a job. ESP will do the real work."""
     if not req.token_id or not str(req.token_id).strip():
         return {"success": False, "error": "token_id required"}
 
-    if not req.hex_data or not str(req.hex_data).strip():
-        return {"success": False, "error": "hex_data required"}
-
     token_id = req.token_id.strip()
-    hex_str = req.hex_data.strip()
+    display_size = (req.display_size or "3.52").strip()
 
-    job_id = create_job(token_id=token_id, hex_data=hex_str, product_id=req.product_id)
+    # ===== 3.68 → Backend generates same demo hex =====
+    if display_size == "3.68":
+        hex_str = generate_6color_demo_hex("DEMO")
+    else:
+        # Old flow: frontend must send hex
+        if not req.hex_data or not str(req.hex_data).strip():
+            return {"success": False, "error": "hex_data required for this display size"}
+        hex_str = req.hex_data.strip()
 
-    update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
+    job_id = create_job(
+        token_id=token_id,
+        hex_data=hex_str,
+        product_id=req.product_id,
+    )
 
-    print(f"[BLE] Job created → {job_id} | token={token_id}", flush=True)
+    update_send_status(
+        status="pending",
+        product_id=req.product_id,
+        token_id=token_id,
+    )
+
+    print(
+        f"[BLE] Job created → {job_id} | token={token_id} | size={display_size}",
+        flush=True,
+    )
 
     return {
         "success": True,
         "job_id": job_id,
         "token_id": token_id,
+        "display_size": display_size,
         "message": "Job created. Waiting for ESP...",
         "send_status": "pending",
     }
