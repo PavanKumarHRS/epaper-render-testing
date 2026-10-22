@@ -399,6 +399,7 @@ function App() {
   //   throw new Error('Timeout waiting for BLE result');
   // };
 
+
   const pollJobStatus = async (jobId, tokenId) => {
     const maxTries = 90;
     const interval = 800;
@@ -445,20 +446,24 @@ function App() {
         }
 
         if (stage === 'failed') {
-          // Important: throw real failure so sendOne can catch it
+          // Always throw so sendOne can catch it
           throw new Error(job.message || 'BLE failed');
         }
       } catch (err) {
-        // Only ignore real network/temporary errors
-        // Re-throw actual job failures
-        if (
-            err.message?.includes('BLE failed') ||
-            err.message?.includes('Stopped by user') ||
-            err.message?.includes('Timeout waiting')
-        ) {
-          throw err;
+        // Only ignore real network/temporary axios errors
+        const isNetworkError =
+            err.code === 'ECONNABORTED' ||
+            err.message?.includes('Network Error') ||
+            err.message?.includes('timeout') ||
+            err.message?.includes('Request failed');
+
+        if (isNetworkError) {
+          console.warn('Poll network error:', err.message);
+          continue; // keep polling
         }
-        console.warn('Poll error:', err.message);
+
+        // Any other error (including job failed) → stop and go next device
+        throw err;
       }
     }
 
