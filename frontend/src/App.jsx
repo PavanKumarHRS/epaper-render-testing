@@ -471,74 +471,133 @@ function App() {
   };
 
 
+  // const sendBleHex = async (form) => {
+  //   const tokenId = (form.buffet_id || form.displayId || '').trim();
+  //   if (!tokenId) {
+  //     throw new Error('Token / buffet id required (e.g. TS1)');
+  //   }
+  //
+  //   const allergens = form.allergens?.length
+  //       ? form.allergens.map((a) => String(a).trim().toUpperCase())
+  //       : parseContents(form.contents);
+  //
+  //   const fmt = loadFormat();
+  //
+  //   const { hex, length } = await generateImageAndHex(
+  //       {
+  //         name: form.name || form.itemName || '',
+  //         itemName: form.name || form.itemName || '',
+  //         description: form.description || '',
+  //         calories: form.calories || '',
+  //         calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
+  //         contents: form.contents || allergens.join(', '),
+  //         allergens,
+  //       },
+  //       {
+  //         displaySize: displaySize || '3.52',
+  //         ...fmt,
+  //         calSize: fmt.calories_size,
+  //       }
+  //   );
+  //
+  //   if (
+  //       !hex?.startsWith('start#') ||
+  //       !hex?.endsWith('#end') ||
+  //       !hex.includes('2A')
+  //   ) {
+  //     throw new Error(`BAD HEX length=${hex?.length}`);
+  //   }
+  //   // if (displaySize === '3.52' && length !== 43212) {
+  //   //   throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+  //   // }
+  //
+  //   if (displaySize === '3.52' && length !== 43212) {
+  //     throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+  //   }
+  //   if (displaySize === '3.68' && length !== 418186) {  // put correct size
+  //     throw new Error(`BAD LENGTH ${length} (expected XXXXX)`);
+  //   }
+  //
+  //   // 1. Create job on backend
+  //   const res = await axios.post(
+  //       `${API}/api/ble/send-hex`,
+  //       {
+  //         token_id: tokenId,
+  //         hex_data: hex,
+  //         product_id: form.Id || editingProduct?.Id || null,
+  //       },
+  //       { timeout: 30000 }
+  //   );
+  //
+  //   if (!res.data?.success) {
+  //     throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
+  //   }
+  //
+  //   const jobId = res.data.job_id;
+  //
+  //   // 2. Poll job status and show live progress
+  //   return await pollJobStatus(jobId, tokenId);
+  // };
+
   const sendBleHex = async (form) => {
     const tokenId = (form.buffet_id || form.displayId || '').trim();
-    if (!tokenId) {
-      throw new Error('Token / buffet id required (e.g. TS1)');
+    if (!tokenId) throw new Error('Token / buffet id required');
+
+    let hex = '';
+
+    // Only generate hex in frontend for 3.52 / 2.9
+    if (displaySize !== '3.68') {
+      const allergens = form.allergens?.length
+          ? form.allergens.map((a) => String(a).trim().toUpperCase())
+          : parseContents(form.contents);
+
+      const fmt = loadFormat();
+
+      const result = await generateImageAndHex(
+          {
+            name: form.name || form.itemName || '',
+            itemName: form.name || form.itemName || '',
+            description: form.description || '',
+            calories: form.calories || '',
+            calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
+            contents: form.contents || allergens.join(', '),
+            allergens,
+          },
+          {
+            displaySize: displaySize || '3.52',
+            ...fmt,
+            calSize: fmt.calories_size,
+          }
+      );
+
+      hex = result.hex;
+      const length = result.length;
+
+      if (!hex?.startsWith('start#') || !hex?.endsWith('#end') || !hex.includes('2A')) {
+        throw new Error(`BAD HEX length=${hex?.length}`);
+      }
+      if (displaySize === '3.52' && length !== 43212) {
+        throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+      }
     }
 
-    const allergens = form.allergens?.length
-        ? form.allergens.map((a) => String(a).trim().toUpperCase())
-        : parseContents(form.contents);
-
-    const fmt = loadFormat();
-
-    const { hex, length } = await generateImageAndHex(
-        {
-          name: form.name || form.itemName || '',
-          itemName: form.name || form.itemName || '',
-          description: form.description || '',
-          calories: form.calories || '',
-          calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
-          contents: form.contents || allergens.join(', '),
-          allergens,
-        },
-        {
-          displaySize: displaySize || '3.52',
-          ...fmt,
-          calSize: fmt.calories_size,
-        }
-    );
-
-    if (
-        !hex?.startsWith('start#') ||
-        !hex?.endsWith('#end') ||
-        !hex.includes('2A')
-    ) {
-      throw new Error(`BAD HEX length=${hex?.length}`);
-    }
-    // if (displaySize === '3.52' && length !== 43212) {
-    //   throw new Error(`BAD LENGTH ${length} (expected 43212)`);
-    // }
-
-    if (displaySize === '3.52' && length !== 43212) {
-      throw new Error(`BAD LENGTH ${length} (expected 43212)`);
-    }
-    if (displaySize === '3.68' && length !== 418186) {  // put correct size
-      throw new Error(`BAD LENGTH ${length} (expected XXXXX)`);
-    }
-
-    // 1. Create job on backend
+    // Create job
     const res = await axios.post(
         `${API}/api/ble/send-hex`,
         {
           token_id: tokenId,
-          hex_data: displaySize === '3.68' ? '' : hex,
-         // hex_data: hex,
+          hex_data: hex,                 // empty for 3.68
           product_id: form.Id || editingProduct?.Id || null,
-          display_size: displaySize,
+          display_size: displaySize,     // important
         },
-        { timeout: 30000 }
+        { timeout: 60000 }
     );
 
     if (!res.data?.success) {
       throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
     }
 
-    const jobId = res.data.job_id;
-
-    // 2. Poll job status and show live progress
-    return await pollJobStatus(jobId, tokenId);
+    return await pollJobStatus(res.data.job_id, tokenId);
   };
 
   const handleSave = async (form, sendAlso = false) => {
