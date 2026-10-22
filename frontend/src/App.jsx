@@ -33,8 +33,6 @@ function idOf(p) {
   return String(p);
 }
 
-
-
 function productToForm(p) {
   return {
     Id: p.Id ?? p.id,
@@ -344,68 +342,66 @@ function App() {
     }
   };
 
-  // const sendBleHex = async (form) => {
-  //   const tokenId = (form.buffet_id || form.displayId || '').trim();
-  //   if (!tokenId) {
-  //     throw new Error('Token / buffet id required (e.g. TS1)');
-  //   }
+  // const pollJobStatus = async (jobId, tokenId) => {
+  //   const maxTries = 90;      // ~3 minutes
+  //   const interval = 800;    // 8 m seconds
   //
-  //   const allergens = form.allergens?.length
-  //       ? form.allergens.map((a) => String(a).trim().toUpperCase())
-  //       : parseContents(form.contents);
+  //   for (let i = 0; i < maxTries; i++) {
+  //     if (stopRef.current) {
+  //       throw new Error('Stopped by user');
+  //     }
   //
-  //   // use saved format fonts/sizes
-  //   const fmt = loadFormat();
+  //     await new Promise((r) => setTimeout(r, interval));
   //
-  //   const { hex, length } = await generateImageAndHex(
-  //       {
-  //         name: form.name || form.itemName || '',
-  //         itemName: form.name || form.itemName || '',
-  //         description: form.description || '',
-  //         calories: form.calories || '',
-  //         calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
-  //         contents: form.contents || allergens.join(', '),
-  //         allergens,
-  //       },
-  //       {
-  //         displaySize: displaySize || '3.52',
-  //         ...fmt,
-  //         calSize: fmt.calories_size,
+  //     try {
+  //       const res = await axios.get(`${API}/api/ble/status/${jobId}`, {
+  //         timeout: 8000,
+  //       });
+  //
+  //       const job = res.data?.data;
+  //       if (!job) continue;
+  //
+  //       const stage = job.stage || '';
+  //       const message = job.message || stage;
+  //
+  //       // Live status mapping
+  //       let displayMsg = message;
+  //       if (stage === 'pending_scan') displayMsg = 'Scanning...';
+  //       else if (stage === 'connecting') displayMsg = 'Connecting...';
+  //       else if (stage === 'connected') displayMsg = 'Connected';
+  //       else if (stage === 'sending') displayMsg = 'Sending data...';
+  //       else if (stage === 'done') displayMsg = 'Success';
+  //       else if (stage === 'failed') displayMsg = message || 'Failed';
+  //
+  //       setBleStatus({
+  //         state:
+  //             stage === 'done'
+  //                 ? 'success'
+  //                 : stage === 'failed'
+  //                     ? 'failed'
+  //                     : 'sending',
+  //         message: `${tokenId}: ${displayMsg}`,
+  //       });
+  //
+  //       if (stage === 'done') {
+  //         return { success: true, message: job.message || 'Success' };
   //       }
-  //   );
   //
-  //   if (
-  //       !hex?.startsWith('start#') ||
-  //       !hex?.endsWith('#end') ||
-  //       !hex.includes('2A')
-  //   ) {
-  //     throw new Error(`BAD HEX length=${hex?.length}`);
-  //   }
-  //   if (displaySize === '3.52' && length !== 43212) {
-  //     throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+  //       if (stage === 'failed') {
+  //         throw new Error(job.message || 'BLE failed');
+  //       }
+  //     } catch (err) {
+  //       // ignore temporary network errors while polling
+  //       console.warn('Poll error:', err.message);
+  //     }
   //   }
   //
-  //   const res = await axios.post(
-  //       `${API}/api/ble/send-hex`,
-  //       {
-  //         token_id: tokenId,
-  //         hex_data: hex,
-  //         product_id: form.Id || editingProduct?.Id || null,
-  //       },
-  //       { timeout: 180000 }
-  //   );
-  //
-  //   if (!res.data?.success) {
-  //     throw new Error(
-  //         res.data?.error || res.data?.message || 'BLE send failed'
-  //     );
-  //   }
-  //   return res.data;
+  //   throw new Error('Timeout waiting for BLE result');
   // };
 
   const pollJobStatus = async (jobId, tokenId) => {
-    const maxTries = 90;      // ~3 minutes
-    const interval = 2000;    // 2 seconds
+    const maxTries = 90;
+    const interval = 800;
 
     for (let i = 0; i < maxTries; i++) {
       if (stopRef.current) {
@@ -449,10 +445,19 @@ function App() {
         }
 
         if (stage === 'failed') {
+          // Important: throw real failure so sendOne can catch it
           throw new Error(job.message || 'BLE failed');
         }
       } catch (err) {
-        // ignore temporary network errors while polling
+        // Only ignore real network/temporary errors
+        // Re-throw actual job failures
+        if (
+            err.message?.includes('BLE failed') ||
+            err.message?.includes('Stopped by user') ||
+            err.message?.includes('Timeout waiting')
+        ) {
+          throw err;
+        }
         console.warn('Poll error:', err.message);
       }
     }
@@ -821,14 +826,6 @@ function App() {
               </button>
           )}
 
-          {/*<button*/}
-          {/*    type="button"*/}
-          {/*    className="btn success"*/}
-          {/*    onClick={openFormatDialog}*/}
-          {/*    disabled={sending}*/}
-          {/*>*/}
-          {/*  Make Format*/}
-          {/*</button>*/}
 
           <button
               type="button"
@@ -1028,28 +1025,6 @@ function App() {
           )}
         </div>
 
-        {/*<TokenImageModal*/}
-        {/*    open={modalOpen}*/}
-        {/*    onClose={() => {*/}
-        {/*      setModalOpen(false);*/}
-        {/*      setBleStatus(null);*/}
-        {/*    }}*/}
-        {/*    product={editingProduct}*/}
-        {/*    onSave={handleSave}*/}
-        {/*    displaySize={displaySize}*/}
-        {/*    bleStatus={bleStatus}*/}
-        {/*/>*/}
-
-        {/*<TokenImageModal*/}
-        {/*    open={formatOpen}*/}
-        {/*    mode="format"           // new prop*/}
-        {/*    format={format}*/}
-        {/*    onFormatChange={setFormat}*/}
-        {/*    onSaveFormat={handleFormatSave}*/}
-        {/*    onClose={() => setFormatOpen(false)}*/}
-        {/*    displaySize={displaySize}*/}
-        {/*    previewUrl={formatPreview}*/}
-        {/*/>*/}
 
         <TokenImageModal
             open={modalOpen}
@@ -1145,17 +1120,6 @@ function App() {
                           </option>
                       ))}
                     </select>
-
-                    {/*<label>Calories unit</label>*/}
-                    {/*<select*/}
-                    {/*    value={format.calories_unit || 'kcal'}*/}
-                    {/*    onChange={(e) => onFormatField('calories_unit', e.target.value)}*/}
-                    {/*>*/}
-                    {/*  <option value="kcal">kcal</option>*/}
-                    {/*  <option value="kcal/100gm">kcal/100gm</option>*/}
-                    {/*  <option value="kcal/100ml">kcal/100ml</option>*/}
-                    {/*  <option value="none">none</option>*/}
-                    {/*</select>*/}
                   </div>
 
                   <div className="token-preview">
