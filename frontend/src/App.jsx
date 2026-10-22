@@ -507,8 +507,15 @@ function App() {
     ) {
       throw new Error(`BAD HEX length=${hex?.length}`);
     }
+    // if (displaySize === '3.52' && length !== 43212) {
+    //   throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+    // }
+
     if (displaySize === '3.52' && length !== 43212) {
       throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+    }
+    if (displaySize === '3.68' && length !== 418186) {  // put correct size
+      throw new Error(`BAD LENGTH ${length} (expected XXXXX)`);
     }
 
     // 1. Create job on backend
@@ -516,8 +523,10 @@ function App() {
         `${API}/api/ble/send-hex`,
         {
           token_id: tokenId,
-          hex_data: hex,
+          hex_data: displaySize === '3.68' ? '' : hex,
+         // hex_data: hex,
           product_id: form.Id || editingProduct?.Id || null,
+          display_size: displaySize,
         },
         { timeout: 30000 }
     );
@@ -797,6 +806,7 @@ function App() {
                 onChange={(e) => setDisplaySize(e.target.value)}
             >
               <option value="3.52">3.52 Inch</option>
+              <option value="3.68">3.68 Inch</option>
               <option value="2.9">2.9 Inch</option>
             </select>
           </label>
