@@ -199,6 +199,39 @@ class SendResultRequest(BaseModel):
     message: Optional[str] = None
 
 
+# def update_send_status(
+#     *,
+#     status: str,
+#     product_id: Optional[int] = None,
+#     token_id: Optional[str] = None,
+# ) -> None:
+#     if status not in ("success", "failed", "pending"):
+#         return
+#     if product_id is None and not token_id:
+#         return
+#
+#     try:
+#         conn = sqlite3.connect(DB_PATH, timeout=10.0)
+#         try:
+#             if product_id is not None:
+#                 conn.execute(
+#                     "UPDATE products SET send_status=? WHERE Id=?",
+#                     (status, product_id),
+#                 )
+#             else:
+#                 conn.execute(
+#                     "UPDATE products SET send_status=? WHERE displayId=?",
+#                     (status, token_id),
+#                 )
+#             conn.commit()
+#         finally:
+#             conn.close()
+#     except Exception as e:
+#         print(f"[BLE] DB update failed: {e}", flush=True)
+
+from app.services.database import get_connection
+
+
 def update_send_status(
     *,
     status: str,
@@ -208,26 +241,38 @@ def update_send_status(
     if status not in ("success", "failed", "pending"):
         return
     if product_id is None and not token_id:
+        print("[BLE] DB skip: no product_id/token_id", flush=True)
         return
 
     try:
-        conn = sqlite3.connect(DB_PATH, timeout=10.0)
+        conn = get_connection()
         try:
+            cur = conn.cursor()
             if product_id is not None:
-                conn.execute(
-                    "UPDATE products SET send_status=? WHERE Id=?",
-                    (status, product_id),
+                cur.execute(
+                    "UPDATE products SET send_status=%s WHERE Id=%s",
+                    (status, int(product_id)),
                 )
+                key = f"Id={product_id}"
             else:
-                conn.execute(
-                    "UPDATE products SET send_status=? WHERE displayId=?",
-                    (status, token_id),
+                cur.execute(
+                    "UPDATE products SET send_status=%s WHERE displayId=%s",
+                    (status, str(token_id).strip()),
                 )
+                key = f"displayId={token_id}"
+
             conn.commit()
+            print(
+                f"[BLE] MySQL update → {status} | {key} | rows={cur.rowcount}",
+                flush=True,
+            )
+            if cur.rowcount == 0:
+                print(f"[BLE] MySQL WARNING: no row updated for {key}", flush=True)
+            cur.close()
         finally:
             conn.close()
     except Exception as e:
-        print(f"[BLE] DB update failed: {e}", flush=True)
+        print(f"[BLE] MySQL update failed: {e}", flush=True)
 
 
 # ====================== FRONTEND APIs ======================
