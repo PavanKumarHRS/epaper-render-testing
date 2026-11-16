@@ -4,8 +4,11 @@ from PIL import Image, ImageDraw, ImageFont, ImageEnhance
 import numpy as np
 
 # 3.68" resolution
-WIDTH = 792
-HEIGHT = 528
+# WIDTH = 792
+# HEIGHT = 528
+
+WIDTH = 768
+HEIGHT = 552
 
 # 4-bit color codes (same as your Java)
 COLOR_BLACK = 0x0

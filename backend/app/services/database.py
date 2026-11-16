@@ -1,21 +1,293 @@
+# import mysql.connector
+# import os
+#
+# MYSQL_HOST = "10.0.0.26"
+# MYSQL_PORT = 3306
+# MYSQL_USER = "admin"
+# MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD")
+# MYSQL_DATABASE = "epaper"
+#
+# def get_connection():
+#     return mysql.connector.connect(
+#         host=MYSQL_HOST,
+#         port=MYSQL_PORT,
+#         user=MYSQL_USER,
+#         password=MYSQL_PASSWORD,
+#         database=MYSQL_DATABASE,
+#     )
+
+
+# import mysql.connector
+# import os
+# from dotenv import load_dotenv
+#
+# load_dotenv()
+#
+# # Local dev defaults (Mac). On OCI, set env vars or change defaults.
+# MYSQL_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+# MYSQL_PORT = int(os.getenv("MYSQL_PORT", "3306"))
+# MYSQL_USER = os.getenv("MYSQL_USER", "admin")
+# MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "admin123")
+# MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "epaper")
+#
+#
+# def get_connection():
+#     return mysql.connector.connect(
+#         host=MYSQL_HOST,
+#         port=MYSQL_PORT,
+#         user=MYSQL_USER,
+#         password=MYSQL_PASSWORD,
+#         database=MYSQL_DATABASE,
+#     )
+#
+#
+# # def get_all_products():
+# #     conn = get_connection()
+# #
+# #     try:
+# #         cursor = conn.cursor(dictionary=True)
+# #
+# #         cursor.execute("""
+# #             SELECT
+# #                 Id,
+# #                 displayId,
+# #                 itemName,
+# #                 day,
+# #                 meal,
+# #                 time,
+# #                 calories,
+# #                 contents,
+# #                 description,
+# #                 send_status,
+# #                 created_at
+# #             FROM products
+# #             ORDER BY Id ASC
+# #         """)
+# #
+# #         return cursor.fetchall()
+# #
+# #     finally:
+# #         cursor.close()
+# #         conn.close()
+#
+# def get_all_products(user_id: int):
+#     conn = get_connection()
+#     try:
+#         cursor = conn.cursor(dictionary=True)
+#         cursor.execute("""
+#             SELECT Id, displayId, itemName, day, meal, time,
+#                    calories, contents, description, send_status, created_at
+#             FROM products
+#             WHERE user_id = %s
+#             ORDER BY Id ASC
+#         """, (user_id,))
+#         return cursor.fetchall()
+#     finally:
+#         cursor.close()
+#         conn.close()
+#
+# def get_product_by_id(product_id: int):
+#     conn = get_connection()
+#
+#     try:
+#         cursor = conn.cursor(dictionary=True)
+#
+#         cursor.execute("""
+#             SELECT
+#                 Id,
+#                 displayId,
+#                 itemName,
+#                 day,
+#                 meal,
+#                 time,
+#                 calories,
+#                 contents,
+#                 description,
+#                 send_status,
+#                 created_at
+#             FROM products
+#             WHERE Id = %s
+#         """, (product_id,))
+#
+#         return cursor.fetchone()
+#
+#     finally:
+#         cursor.close()
+#         conn.close()
+#
+# def add_product(
+#     displayId,
+#     itemName,
+#     day,
+#     meal,
+#     time,
+#     calories,
+#     contents,
+#     description
+# ):
+#     conn = get_connection()
+#
+#     try:
+#         cursor = conn.cursor()
+#
+#         cursor.execute("""
+#             INSERT INTO products (
+#                 displayId,
+#                 itemName,
+#                 day,
+#                 meal,
+#                 time,
+#                 calories,
+#                 contents,
+#                 description
+#             )
+#             VALUES (
+#                 %s,
+#                 %s,
+#                 %s,
+#                 %s,
+#                 %s,
+#                 %s,
+#                 %s,
+#                 %s
+#             )
+#         """, (
+#             displayId,
+#             itemName,
+#             day,
+#             meal,
+#             time,
+#             calories,
+#             contents,
+#             description
+#         ))
+#
+#         conn.commit()
+#
+#         return cursor.lastrowid
+#
+#     except Exception:
+#         conn.rollback()
+#         raise
+#
+#     finally:
+#         cursor.close()
+#         conn.close()
+#
+# def update_product(
+#     product_id,
+#     displayId,
+#     itemName,
+#     day,
+#     meal,
+#     time,
+#     calories,
+#     contents,
+#     description
+# ):
+#     conn = get_connection()
+#
+#     try:
+#         cursor = conn.cursor()
+#
+#         cursor.execute("""
+#             UPDATE products
+#             SET
+#                 displayId = %s,
+#                 itemName = %s,
+#                 day = %s,
+#                 meal = %s,
+#                 time = %s,
+#                 calories = %s,
+#                 contents = %s,
+#                 description = %s
+#             WHERE Id = %s
+#         """, (
+#             displayId,
+#             itemName,
+#             day,
+#             meal,
+#             time,
+#             calories,
+#             contents,
+#             description,
+#             product_id
+#         ))
+#
+#         conn.commit()
+#
+#     except Exception:
+#         conn.rollback()
+#         raise
+#
+#     finally:
+#         cursor.close()
+#         conn.close()
+#
+# def delete_product(product_id: int):
+#     conn = get_connection()
+#
+#     try:
+#         cursor = conn.cursor()
+#
+#         cursor.execute("""
+#             DELETE FROM products
+#             WHERE Id = %s
+#         """, (product_id,))
+#
+#         conn.commit()
+#
+#     except Exception:
+#         conn.rollback()
+#         raise
+#
+#     finally:
+#         cursor.close()
+#         conn.close()
+#
+# def delete_products(ids: list):
+#     if not ids:
+#         return
+#
+#     conn = get_connection()
+#
+#     try:
+#         cursor = conn.cursor()
+#
+#         placeholders = ",".join(["%s"] * len(ids))
+#
+#         sql = f"""
+#             DELETE FROM products
+#             WHERE Id IN ({placeholders})
+#         """
+#
+#         cursor.execute(sql, tuple(ids))
+#
+#         conn.commit()
+#
+#     except Exception:
+#         conn.rollback()
+#         raise
+#
+#     finally:
+#         cursor.close()
+#         conn.close()
+
+
+#local run
 import mysql.connector
 import os
+from dotenv import load_dotenv
 
+load_dotenv()
 
-# ============================================================
-# MYSQL CONFIGURATION
-# ============================================================
+# Local dev defaults (Mac). On OCI, set env vars or change defaults.
+MYSQL_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+MYSQL_PORT = int(os.getenv("MYSQL_PORT", "3306"))
+MYSQL_USER = os.getenv("MYSQL_USER", "admin")
+MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "admin123")
+MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "epaper")
 
-MYSQL_HOST = "10.0.0.26"
-MYSQL_PORT = 3306
-MYSQL_USER = "admin"
-MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD")
-MYSQL_DATABASE = "epaper"
-
-
-# ============================================================
-# DATABASE CONNECTION
-# ============================================================
 
 def get_connection():
     return mysql.connector.connect(
@@ -27,77 +299,63 @@ def get_connection():
     )
 
 
-# ============================================================
-# GET ALL PRODUCTS
-# ============================================================
-
-def get_all_products():
+def get_all_products(user_id=None):
+    """
+    user_id=None  → return all products (local/dev)
+    user_id=int   → return only that user's products
+    """
     conn = get_connection()
-
     try:
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute("""
-            SELECT
-                Id,
-                displayId,
-                itemName,
-                day,
-                meal,
-                time,
-                calories,
-                contents,
-                description,
-                send_status,
-                created_at
-            FROM products
-            ORDER BY Id ASC
-        """)
+        if user_id is not None:
+            cursor.execute(
+                """
+                SELECT
+                    Id, displayId, itemName, day, meal, time,
+                    calories, contents, description, send_status, created_at, user_id
+                FROM products
+                WHERE user_id = %s
+                ORDER BY Id ASC
+                """,
+                (user_id,),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT
+                    Id, displayId, itemName, day, meal, time,
+                    calories, contents, description, send_status, created_at, user_id
+                FROM products
+                ORDER BY Id ASC
+                """
+            )
 
         return cursor.fetchall()
-
     finally:
         cursor.close()
         conn.close()
 
-
-# ============================================================
-# GET PRODUCT BY ID
-# ============================================================
 
 def get_product_by_id(product_id: int):
     conn = get_connection()
-
     try:
         cursor = conn.cursor(dictionary=True)
-
-        cursor.execute("""
+        cursor.execute(
+            """
             SELECT
-                Id,
-                displayId,
-                itemName,
-                day,
-                meal,
-                time,
-                calories,
-                contents,
-                description,
-                send_status,
-                created_at
+                Id, displayId, itemName, day, meal, time,
+                calories, contents, description, send_status, created_at, user_id
             FROM products
             WHERE Id = %s
-        """, (product_id,))
-
+            """,
+            (product_id,),
+        )
         return cursor.fetchone()
-
     finally:
         cursor.close()
         conn.close()
 
-
-# ============================================================
-# ADD PRODUCT
-# ============================================================
 
 def add_product(
     displayId,
@@ -107,14 +365,14 @@ def add_product(
     time,
     calories,
     contents,
-    description
+    description,
+    user_id=None,
 ):
     conn = get_connection()
-
     try:
         cursor = conn.cursor()
-
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO products (
                 displayId,
                 itemName,
@@ -123,45 +381,32 @@ def add_product(
                 time,
                 calories,
                 contents,
-                description
+                description,
+                user_id
             )
-            VALUES (
-                %s,
-                %s,
-                %s,
-                %s,
-                %s,
-                %s,
-                %s,
-                %s
-            )
-        """, (
-            displayId,
-            itemName,
-            day,
-            meal,
-            time,
-            calories,
-            contents,
-            description
-        ))
-
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                displayId,
+                itemName,
+                day,
+                meal,
+                time,
+                calories,
+                contents,
+                description,
+                user_id,
+            ),
+        )
         conn.commit()
-
         return cursor.lastrowid
-
     except Exception:
         conn.rollback()
         raise
-
     finally:
         cursor.close()
         conn.close()
 
-
-# ============================================================
-# UPDATE PRODUCT
-# ============================================================
 
 def update_product(
     product_id,
@@ -172,14 +417,13 @@ def update_product(
     time,
     calories,
     contents,
-    description
+    description,
 ):
     conn = get_connection()
-
     try:
         cursor = conn.cursor()
-
-        cursor.execute("""
+        cursor.execute(
+            """
             UPDATE products
             SET
                 displayId = %s,
@@ -191,83 +435,56 @@ def update_product(
                 contents = %s,
                 description = %s
             WHERE Id = %s
-        """, (
-            displayId,
-            itemName,
-            day,
-            meal,
-            time,
-            calories,
-            contents,
-            description,
-            product_id
-        ))
-
+            """,
+            (
+                displayId,
+                itemName,
+                day,
+                meal,
+                time,
+                calories,
+                contents,
+                description,
+                product_id,
+            ),
+        )
         conn.commit()
-
     except Exception:
         conn.rollback()
         raise
-
     finally:
         cursor.close()
         conn.close()
 
-
-# ============================================================
-# DELETE SINGLE PRODUCT
-# ============================================================
 
 def delete_product(product_id: int):
     conn = get_connection()
-
     try:
         cursor = conn.cursor()
-
-        cursor.execute("""
-            DELETE FROM products
-            WHERE Id = %s
-        """, (product_id,))
-
+        cursor.execute("DELETE FROM products WHERE Id = %s", (product_id,))
         conn.commit()
-
     except Exception:
         conn.rollback()
         raise
-
     finally:
         cursor.close()
         conn.close()
 
-
-# ============================================================
-# DELETE MULTIPLE PRODUCTS
-# ============================================================
 
 def delete_products(ids: list):
     if not ids:
         return
 
     conn = get_connection()
-
     try:
         cursor = conn.cursor()
-
         placeholders = ",".join(["%s"] * len(ids))
-
-        sql = f"""
-            DELETE FROM products
-            WHERE Id IN ({placeholders})
-        """
-
+        sql = f"DELETE FROM products WHERE Id IN ({placeholders})"
         cursor.execute(sql, tuple(ids))
-
         conn.commit()
-
     except Exception:
         conn.rollback()
         raise
-
     finally:
         cursor.close()
         conn.close()
