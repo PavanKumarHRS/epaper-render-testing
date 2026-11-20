@@ -1540,12 +1540,76 @@ function App() {
     throw new Error('Timeout waiting for BLE result');
   };
 
+  // const sendBleHex = async (form) => {
+  //   const tokenId = (form.buffet_id || form.displayId || '').trim();
+  //   if (!tokenId) throw new Error('Token / buffet id required');
+  //
+  //   let hex = '';
+  //
+  //   if (displaySize !== '3.68') {
+  //     const allergens = form.allergens?.length
+  //         ? form.allergens.map((a) => String(a).trim().toUpperCase())
+  //         : parseContents(form.contents);
+  //
+  //     const fmt = loadFormat();
+  //     const result = await generateImageAndHex(
+  //         {
+  //           name: form.name || form.itemName || '',
+  //           itemName: form.name || form.itemName || '',
+  //           description: form.description || '',
+  //           calories: form.calories || '',
+  //           calories_unit: form.calories_unit || fmt.calories_unit || 'gm',
+  //           contents: form.contents || allergens.join(', '),
+  //           allergens,
+  //         },
+  //         {
+  //           displaySize: displaySize || '3.52',
+  //           ...fmt,
+  //           calSize: fmt.calories_size,
+  //         }
+  //     );
+  //
+  //     hex = result.hex;
+  //     const length = result.length;
+  //
+  //     if (!hex?.startsWith('start#') || !hex?.endsWith('#end') || !hex.includes('2A')) {
+  //       throw new Error(`BAD HEX length=${hex?.length}`);
+  //     }
+  //     if (displaySize === '3.52' && length !== 43212) {
+  //       throw new Error(`BAD LENGTH ${length} (expected 43212)`);
+  //     }
+  //   }
+  //
+  //   const res = await axios.post(
+  //       `${API}/api/ble/send-hex`,
+  //       {
+  //         token_id: tokenId,
+  //         hex_data: hex,
+  //         product_id: form.Id || editingProduct?.Id || null,
+  //         display_size: displaySize,
+  //       },
+  //       { timeout: 60000 }
+  //   );
+  //
+  //   if (!res.data?.success) {
+  //     throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
+  //   }
+  //
+  //   return await pollJobStatus(res.data.job_id, tokenId);
+  // };
+
+
   const sendBleHex = async (form) => {
     const tokenId = (form.buffet_id || form.displayId || '').trim();
     if (!tokenId) throw new Error('Token / buffet id required');
 
+    if (!user?.id) {
+      throw new Error('Please login again (user_id missing)');
+    }
+
     let hex = '';
 
+    // Only generate hex in frontend for 3.52 / 2.9
     if (displaySize !== '3.68') {
       const allergens = form.allergens?.length
           ? form.allergens.map((a) => String(a).trim().toUpperCase())
@@ -1584,9 +1648,10 @@ function App() {
         `${API}/api/ble/send-hex`,
         {
           token_id: tokenId,
-          hex_data: hex,
+          hex_data: hex, // empty string for 3.68
           product_id: form.Id || editingProduct?.Id || null,
           display_size: displaySize,
+          user_id: user.id, // backend resolves esp_id from esp_devices
         },
         { timeout: 60000 }
     );
@@ -1594,6 +1659,8 @@ function App() {
     if (!res.data?.success) {
       throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
     }
+
+    console.log('[BLE] job', res.data.job_id, 'esp', res.data.esp_id);
 
     return await pollJobStatus(res.data.job_id, tokenId);
   };
