@@ -2477,14 +2477,54 @@ function App() {
     );
   };
 
+  // const handleDeleteSelected = async () => {
+  //   if (!selectedIds.length) return alert('Please select items to delete');
+  //   if (!window.confirm('Delete all selected items?')) return;
+  //   for (const id of selectedIds) {
+  //     await deleteProduct(id);
+  //   }
+  //   setSelectedIds([]);
+  //   loadProducts();
+  // };
+
   const handleDeleteSelected = async () => {
-    if (!selectedIds.length) return alert('Please select items to delete');
-    if (!window.confirm('Delete all selected items?')) return;
-    for (const id of selectedIds) {
-      await deleteProduct(id);
+    if (!selectedIds.length) {
+      alert('Please select items to delete');
+      return;
     }
+    if (!window.confirm(`Delete ${selectedIds.length} selected item(s)?`)) return;
+
+    setBleStatus({ state: 'sending', message: `Deleting ${selectedIds.length}…` });
+
+    let ok = 0;
+    let failed = 0;
+
+    for (const id of selectedIds) {
+      try {
+        // ensure numeric DB Id
+        const res = await deleteProduct(id);
+        // if your api returns { success: false }
+        if (res?.data?.success === false) {
+          failed += 1;
+          console.error('Delete failed', id, res.data);
+        } else {
+          ok += 1;
+        }
+      } catch (err) {
+        failed += 1;
+        console.error('Delete error', id, err);
+      }
+    }
+
     setSelectedIds([]);
-    loadProducts();
+    await loadProducts();
+
+    setBleStatus({
+      state: failed ? 'failed' : 'success',
+      message: failed
+          ? `Deleted ${ok}, failed ${failed}`
+          : `Deleted ${ok} item(s)`,
+    });
   };
 
   const openEdit = (product) => {
