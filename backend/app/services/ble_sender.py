@@ -731,7 +731,6 @@
 #     finally:
 #         conn.close()
 
-
 """
 MySQL-backed BLE job queue.
 
