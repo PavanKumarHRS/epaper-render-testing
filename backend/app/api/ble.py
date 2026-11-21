@@ -196,6 +196,23 @@ def ble_status(job_id: str):
 
 
 # ====================== ESP ======================
+#
+# @router.get("/next-job")
+# def next_job():
+#     job = get_next_job()
+#     if not job:
+#         return {"success": True, "job": None}
+#
+#     # only small fields for poll
+#     return {
+#         "success": True,
+#         "job": {
+#             "job_id": job.get("job_id"),
+#             "token_id": job.get("token_id"),
+#             "action": "scan_connect",
+#             "stage": job.get("stage"),
+#         },
+#     }
 
 @router.get("/next-job")
 def next_job():
@@ -203,7 +220,6 @@ def next_job():
     if not job:
         return {"success": True, "job": None}
 
-    # only small fields for poll
     return {
         "success": True,
         "job": {

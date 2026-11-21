@@ -397,32 +397,57 @@ def get_pending_jobs() -> List[dict]:
     return out
 
 
+# def get_next_job() -> Optional[dict]:
+#     """
+#     Return next job for ESP:
+#     - stage pending_scan / queued
+#     - has token_id
+#     Marks job as connecting so another ESP doesn't grab the same one forever.
+#     """
+#     for job_id, job in list(jobs.items()):
+#         stage = job.get("stage")
+#         token_id = (job.get("token_id") or "").strip()
+#         if not token_id:
+#             continue
+#
+#         if stage in ("pending_scan", "queued"):
+#             # claim it
+#             job["stage"] = "connecting"
+#             job["percent"] = 20
+#             job["message"] = f"Scanning {token_id}"
+#
+#             return {
+#                 "job_id": job.get("job_id"),
+#                 "token_id": token_id,
+#                 "product_id": job.get("product_id"),
+#                 "action": "scan_connect",
+#                 "stage": job.get("stage"),
+#                 "message": job.get("message"),
+#             }
+#
+#     return None
+
+
 def get_next_job() -> Optional[dict]:
     """
-    Return next job for ESP:
-    - stage pending_scan / queued
-    - has token_id
-    Marks job as connecting so another ESP doesn't grab the same one forever.
+    Return the next pending job.
+    Do not change its stage during polling.
     """
     for job_id, job in list(jobs.items()):
         stage = job.get("stage")
         token_id = (job.get("token_id") or "").strip()
+
         if not token_id:
             continue
 
         if stage in ("pending_scan", "queued"):
-            # claim it
-            job["stage"] = "connecting"
-            job["percent"] = 20
-            job["message"] = f"Scanning {token_id}"
-
             return {
-                "job_id": job.get("job_id"),
+                "job_id": job_id,
                 "token_id": token_id,
                 "product_id": job.get("product_id"),
                 "action": "scan_connect",
-                "stage": job.get("stage"),
-                "message": job.get("message"),
+                "stage": stage,
+                "message": job.get("message", "Queued"),
             }
 
     return None
