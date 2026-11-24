@@ -1420,7 +1420,7 @@
 
 
 #claud code logo and bg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
@@ -1447,6 +1447,8 @@ from app.services.ble_sender import (
 from app.services.database import get_connection
 
 CHUNK_BYTES = 21606
+# "compact" (default): 3.68 reply carries real bytes. Set BLE_REPLY_MODE=json to go back to \u00XX escapes.
+BLE_REPLY_MODE = os.getenv("BLE_REPLY_MODE", "compact").strip().lower()
 
 router = APIRouter(prefix="/api/ble", tags=["ble"])
 
@@ -1552,9 +1554,9 @@ def _payload_to_bytes(hex_data: str) -> bytes:
     )
     try:
         return bytes.fromhex(cleaned)
-    except Exception:
-        # fallback: treat as raw text payload
-        return data.encode("latin-1", errors="ignore")
+    except ValueError:
+        # Never turn bad hex into garbage bytes: reject the request instead.
+        raise ValueError("hex_data is not valid hex (odd length or non-hex characters)")
 
 
 # ====================== FRONTEND ======================
@@ -1646,18 +1648,24 @@ async def send_hex(req: SendHexRequest):
     # ---- other sizes: payload comes from the request ----
     if not req.hex_data or not str(req.hex_data).strip():
         return {"success": False, "error": "hex_data required for this display size"}
-    payload = _payload_to_bytes(req.hex_data)
+    try:
+        payload = _payload_to_bytes(req.hex_data)
+    except ValueError as e:
+        return {"success": False, "error": str(e)}
     if not payload:
         return {"success": False, "error": "empty payload"}
+    if display_size == "3.68":
+        bad = _check_368(payload)
+        if bad:
+            return {"success": False, "error": bad}
 
-    # Store HEX STRING for ESP JSON streaming decoder
-    hex_str = _to_hex_string(payload)
+    hex_str = _to_hex_string(payload)  # only used for the log line below
 
     job_id = create_job(
         token_id=token_id,
-        hex_data=hex_str,
         product_id=req.product_id,
         display_size=display_size,
+        payload=payload,
     )
 
     # also keep raw length in job if update_job supports extra fields
@@ -1682,6 +1690,57 @@ async def send_hex(req: SendHexRequest):
         flush=True,
     )
 
+    return {
+        "success": True,
+        "job_id": job_id,
+        "token_id": token_id,
+        "display_size": display_size,
+        "bytes": len(payload),
+        "message": "Job created. Waiting for ESP...",
+        "send_status": "pending",
+    }
+
+
+def _check_368(payload: bytes) -> Optional[str]:
+    """Return an error text if a 3.68 payload is not exactly what the firmware expects."""
+    if len(payload) != PAYLOAD_368_BYTES:
+        return f"3.68 payload must be {PAYLOAD_368_BYTES} bytes, got {len(payload)}"
+    if not payload.startswith(b"start#") or not payload.endswith(b"#end"):
+        return "3.68 payload must start with 'start#' and end with '#end'"
+    return None
+
+
+@router.post("/send-bin")
+async def send_bin(
+    request: Request,
+    token_id: str,
+    display_size: str = "3.68",
+    product_id: Optional[int] = None,
+):
+    """Browser uploads the REAL image bytes (application/octet-stream): no hex, half the upload."""
+    token_id = (token_id or "").strip()
+    if not token_id:
+        return {"success": False, "error": "token_id required"}
+    display_size = (display_size or "3.68").strip()
+
+    payload = await request.body()
+    if not payload:
+        return {"success": False, "error": "empty payload"}
+    if display_size == "3.68":
+        bad = _check_368(payload)
+        if bad:
+            return {"success": False, "error": bad}
+
+    job_id = await run_in_threadpool(
+        create_job,
+        token_id=token_id,
+        product_id=product_id,
+        display_size=display_size,
+        payload=payload,
+    )
+    update_job(job_id, stage="pending_scan", percent=5, message=f"Queued ({len(payload)} bytes)")
+    update_send_status(status="pending", product_id=product_id, token_id=token_id)
+    print(f"[BLE] Job created (bin) → {job_id} | token={token_id} | size={display_size} | payload={len(payload)}", flush=True)
     return {
         "success": True,
         "job_id": job_id,
@@ -1788,13 +1847,30 @@ async def connect_status(req: ConnectStatusRequest):
             )
 
         payload_bytes = await run_in_threadpool(load_job_payload, req.job_id) or b""
-        hex_data = payload_bytes.hex()
-        print(
-            f"[BLE] connect-status connected job={req.job_id} hex_chars={len(hex_data)}",
-            flush=True,
-        )
+
+        # Never let the ESP "succeed" with a missing/short image (this caused the 2-second fake success).
+        problem = None
+        if not payload_bytes:
+            problem = "image file missing on server"
+        elif job.get("display_size") == "3.68":
+            problem = _check_368(payload_bytes)
+        if problem:
+            print(f"[BLE] connect-status REFUSED job={req.job_id}: {problem}", flush=True)
+            update_job(req.job_id, stage="failed", percent=100, message=f"Server image error: {problem}", success=False)
+            update_send_status(status="failed", product_id=job.get("product_id"), token_id=job.get("token_id"))
+            return Response(
+                content=json.dumps({"success": False, "action": "none", "error": problem}),
+                media_type="application/json",
+                status_code=503,
+            )
 
         fmt = (req.format or ("raw" if job.get("display_size") == "3.68" else "hex")).lower()
+        skip_hex = (req.format or "").lower() == "chunked" or (fmt == "raw" and BLE_REPLY_MODE == "compact")
+        hex_data = "" if skip_hex else payload_bytes.hex()
+        print(
+            f"[BLE] connect-status connected job={req.job_id} bytes={len(payload_bytes)} fmt={fmt} mode={BLE_REPLY_MODE}",
+            flush=True,
+        )
         body = {
             "success": True,
             "action": "send_data",
@@ -1809,6 +1885,16 @@ async def connect_status(req: ConnectStatusRequest):
             body["total_bytes"] = total
             body["chunk_size"] = CHUNK_BYTES
             body["total_chunks"] = (total + CHUNK_BYTES - 1) // CHUNK_BYTES
+        elif fmt == "raw" and BLE_REPLY_MODE == "compact":
+            # Real bytes, only " and \ escaped: ~1x the image size instead of ~3.9x with \u00XX.
+            # NOT strict JSON, but the firmware only scans for  "hex_data":"  and decodes what follows.
+            head = json.dumps(body, ensure_ascii=True, separators=(",", ":"))[:-1] + ',"hex_data":"'
+            esc = payload_bytes.replace(b"\\", b"\\\\").replace(b'"', b'\\"')
+            print(f"[BLE] connect-status compact reply job={req.job_id} bytes={len(payload_bytes)} reply={len(head)+len(esc)+2}", flush=True)
+            return Response(
+                content=head.encode("ascii") + esc + b'"}',
+                media_type="application/json",
+            )
         elif fmt == "raw" and hex_data:
             # ESP (3.98"/3.68") decodes a JSON string with \uXXXX escapes into raw bytes
             body["hex_data"] = bytes.fromhex(hex_data).decode("latin-1")

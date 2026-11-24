@@ -719,9 +719,14 @@ def create_job(
     product_id: Optional[int] = None,
     display_size: str = "3.52",
     preparing: bool = False,
+    payload: Optional[bytes] = None,
 ) -> str:
     _ensure_table()
     job_id = str(uuid.uuid4())[:8]
+    # Save the image FIRST: a job row must never exist without its image file.
+    data = payload if payload else (_hex_to_bytes(hex_data) if hex_data else None)
+    if data:
+        save_job_payload(job_id, data)
     conn = get_connection()
     try:
         cur = conn.cursor()
@@ -740,10 +745,11 @@ def create_job(
         )
         conn.commit()
         cur.close()
+    except Exception:
+        delete_job_payload(job_id)
+        raise
     finally:
         conn.close()
-    if hex_data:
-        save_job_payload(job_id, _hex_to_bytes(hex_data))
     return job_id
 
 

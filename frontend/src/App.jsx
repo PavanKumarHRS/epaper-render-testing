@@ -2154,6 +2154,7 @@
 //
 // export default App;
 
+
 //claud code logo and bg
 import { useEffect, useState, useRef } from 'react';
 import {
@@ -2576,6 +2577,7 @@ function App() {
     if (!tokenId) throw new Error('Token / buffet id required');
 
     let hex = '';
+    let binary = null; // 3.68: real image bytes (Uint8Array), sent without hex
 
     if (displaySize !== '3.68') {
       const allergens = form.allergens?.length
@@ -2634,22 +2636,30 @@ function App() {
           }
       );
 
-      hex = result.hex;
-      if (result.length !== 423946) {
+      binary = result.binary;
+      if (result.length !== 423946 || binary?.length !== 423946) {
         throw new Error(`BAD LENGTH ${result.length} (expected 423946)`);
       }
     }
 
-    const res = await axios.post(
-        `${API}/api/ble/send-hex`,
-        {
-          token_id: tokenId,
-          hex_data: hex,
-          product_id: form.Id || editingProduct?.Id || null,
-          display_size: displaySize,
-        },
-        { timeout: 60000 }
-    );
+    const productId = form.Id || editingProduct?.Id || null;
+    const res = binary
+        ? await axios.post(`${API}/api/ble/send-bin`, binary, {
+          params: { token_id: tokenId, display_size: displaySize, ...(productId != null ? { product_id: productId } : {}) },
+          headers: { 'Content-Type': 'application/octet-stream' },
+          transformRequest: [(d) => d], // send the bytes untouched (no JSON)
+          timeout: 60000,
+        })
+        : await axios.post(
+            `${API}/api/ble/send-hex`,
+            {
+              token_id: tokenId,
+              hex_data: hex,
+              product_id: productId,
+              display_size: displaySize,
+            },
+            { timeout: 60000 }
+        );
 
     if (!res.data?.success) {
       throw new Error(res.data?.error || res.data?.message || 'Failed to create job');
