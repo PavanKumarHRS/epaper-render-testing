@@ -368,6 +368,7 @@ def next_job(size: Optional[str] = None):
         "job": {
             "job_id": job.get("job_id"),
             "token_id": job.get("token_id"),
+            "display_size": job.get("display_size"),
             "action": "scan_connect",
             "stage": job.get("stage"),
         },
