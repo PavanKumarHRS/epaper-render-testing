@@ -1437,6 +1437,8 @@ from app.services.ble_sender import (
     set_job_prep_error,
     get_job,
     load_job_payload,
+    mark_job_chunked,
+    mark_chunks_served,
     read_job_payload_slice,
     update_job,
     get_pending_jobs,
@@ -1799,7 +1801,8 @@ async def connect_status(req: ConnectStatusRequest):
             "job_id": req.job_id,
             "token_id": job.get("token_id"),
         }
-        if job.get("display_size") == "3.68" and not req.format:
+        if (req.format or "").lower() == "chunked":
+            await run_in_threadpool(mark_job_chunked, req.job_id)
             total = len(payload_bytes)
             body["hex_data"] = ""
             body["chunked"] = True
@@ -1838,6 +1841,20 @@ async def send_result(req: SendResultRequest):
     job = get_job(req.job_id)
     if not job:
         return {"success": False, "error": "Job not found"}
+
+    if req.status == "success" and job.get("chunked"):
+        total_chunks = (int(job.get("payload_bytes") or 0) + CHUNK_BYTES - 1) // CHUNK_BYTES
+        served = int(job.get("served_chunks") or 0)
+        if served < total_chunks:
+            msg = f"ESP reported success but downloaded only {served}/{total_chunks} chunks"
+            print(f"[BLE] send-result REJECTED job={req.job_id}: {msg}", flush=True)
+            update_job(req.job_id, stage="failed", percent=100, message=msg, success=False)
+            update_send_status(
+                status="failed",
+                product_id=job.get("product_id"),
+                token_id=job.get("token_id"),
+            )
+            return {"success": False, "error": msg}
 
     if req.status == "success":
         update_job(
@@ -1881,6 +1898,7 @@ def job_data(job_id: str):
     payload = load_job_payload(job_id)
     if not payload:
         raise HTTPException(status_code=404, detail="No payload")
+    mark_chunks_served(job_id, (len(payload) + CHUNK_BYTES - 1) // CHUNK_BYTES)
 
     return Response(
         content=payload,
@@ -1985,6 +2003,8 @@ def job_chunk(job_id: str, index: int = 0, size: int = CHUNK_BYTES):
         return {"success": True, "ready": False}
     total_chunks = (total_bytes + size - 1) // size
     piece = read_job_payload_slice(job_id, index * size, size) or b""
+    if piece:
+        mark_chunks_served(job_id, index + 1)
     return {
         "success": True,
         "ready": True,

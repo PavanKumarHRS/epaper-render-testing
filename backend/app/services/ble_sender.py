@@ -690,6 +690,8 @@ _EXTRA_COLUMNS = (
     ("display_size", "VARCHAR(8) NOT NULL DEFAULT '3.52'"),
     ("preparing", "TINYINT(1) NOT NULL DEFAULT 0"),
     ("prep_error", "VARCHAR(255) NULL"),
+    ("chunked", "TINYINT(1) NOT NULL DEFAULT 0"),
+    ("served_chunks", "INT NOT NULL DEFAULT 0"),
 )
 
 
@@ -835,6 +837,33 @@ def attach_job_hex(
         ok = cur.rowcount > 0
         cur.close()
         return ok
+    finally:
+        conn.close()
+
+
+def mark_job_chunked(job_id: str) -> None:
+    _ensure_table()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE ble_jobs SET chunked=1 WHERE job_id=%s", (job_id,))
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+
+def mark_chunks_served(job_id: str, upto: int) -> None:
+    _ensure_table()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE ble_jobs SET served_chunks=GREATEST(served_chunks, %s) WHERE job_id=%s",
+            (int(upto), job_id),
+        )
+        conn.commit()
+        cur.close()
     finally:
         conn.close()
 
