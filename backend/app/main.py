@@ -32,6 +32,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # from app.api import products, ble, wifi, format_settings
 from app.api import products, ble, wifi, format_settings, auth
 from app.services.database import ensure_food_type_column
+from app.services.ble_sender import cleanup_old_payloads
 
 app = FastAPI(title="E-Paper Manager API", version="1.0")
 
@@ -56,6 +57,7 @@ def _startup():
         ensure_food_type_column()
     except Exception as e:
         print("food_type column check failed:", e)
+    cleanup_old_payloads()
 
 
 @app.get("/api/health")

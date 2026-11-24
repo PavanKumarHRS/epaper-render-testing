@@ -1419,6 +1419,7 @@
 #     }
 
 
+#claud code logo and bg
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
@@ -1435,11 +1436,15 @@ from app.services.ble_sender import (
     attach_job_hex,
     set_job_prep_error,
     get_job,
+    load_job_payload,
+    read_job_payload_slice,
     update_job,
     get_pending_jobs,
     get_next_job,
 )
 from app.services.database import get_connection
+
+CHUNK_BYTES = 21606
 
 router = APIRouter(prefix="/api/ble", tags=["ble"])
 
@@ -1694,8 +1699,7 @@ def ble_status(job_id: str):
 
     # do not dump huge hex into status UI
     data = dict(job)
-    hex_data = data.get("hex_data") or ""
-    data["hex_len"] = len(hex_data)
+    data["hex_len"] = int(data.get("payload_bytes") or 0) * 2
     data["hex_data"] = None
     return {"success": True, "data": data}
 
@@ -1735,6 +1739,19 @@ async def connect_status(req: ConnectStatusRequest):
             status_code=404,
         )
 
+    print(
+        f"[BLE] connect-status in job={req.job_id} status={req.status} "
+        f"format={req.format} stage={job.get('stage')} msg={req.message}",
+        flush=True,
+    )
+
+    if req.status == "connected" and job.get("stage") in ("failed", "done"):
+        return Response(
+            content=json.dumps({"success": False, "action": "none", "error": "Job already finished"}),
+            media_type="application/json",
+            status_code=409,
+        )
+
     if req.status == "connected":
         update_job(
             req.job_id,
@@ -1768,8 +1785,8 @@ async def connect_status(req: ConnectStatusRequest):
                 status_code=503,
             )
 
-        hex_data = job.get("hex_data") or ""
-        # hex_data is already ASCII hex digits for ESP streamer
+        payload_bytes = await run_in_threadpool(load_job_payload, req.job_id) or b""
+        hex_data = payload_bytes.hex()
         print(
             f"[BLE] connect-status connected job={req.job_id} hex_chars={len(hex_data)}",
             flush=True,
@@ -1782,7 +1799,14 @@ async def connect_status(req: ConnectStatusRequest):
             "job_id": req.job_id,
             "token_id": job.get("token_id"),
         }
-        if fmt == "raw" and hex_data:
+        if job.get("display_size") == "3.68" and not req.format:
+            total = len(payload_bytes)
+            body["hex_data"] = ""
+            body["chunked"] = True
+            body["total_bytes"] = total
+            body["chunk_size"] = CHUNK_BYTES
+            body["total_chunks"] = (total + CHUNK_BYTES - 1) // CHUNK_BYTES
+        elif fmt == "raw" and hex_data:
             # ESP (3.98"/3.68") decodes a JSON string with \uXXXX escapes into raw bytes
             body["hex_data"] = bytes.fromhex(hex_data).decode("latin-1")
         else:
@@ -1854,14 +1878,9 @@ def job_data(job_id: str):
 
     if job.get("preparing"):
         job = _wait_until_prepared(job_id) or job
-    hex_data = job.get("hex_data") or ""
-    if not hex_data:
+    payload = load_job_payload(job_id)
+    if not payload:
         raise HTTPException(status_code=404, detail="No payload")
-
-    try:
-        payload = bytes.fromhex(hex_data)
-    except Exception:
-        payload = str(hex_data).encode("latin-1", errors="ignore")
 
     return Response(
         content=payload,
@@ -1947,8 +1966,36 @@ async def attach_hex(req: AttachHexRequest):
         "success": True,
         "job_id": req.job_id,
         "bytes": len(payload),
-        "hex_chars": len(job.get("hex_data") or ""),
+        "hex_chars": int(job.get("payload_bytes") or 0) * 2,
         "message": "Hex attached",
+    }
+
+
+@router.get("/job-chunk/{job_id}")
+def job_chunk(job_id: str, index: int = 0, size: int = CHUNK_BYTES):
+    size = max(512, min(int(size), 30000))
+    index = max(0, int(index))
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("prep_error"):
+        return {"success": False, "ready": False, "error": job["prep_error"]}
+    total_bytes = int(job.get("payload_bytes") or 0)
+    if job.get("preparing") or total_bytes == 0:
+        return {"success": True, "ready": False}
+    total_chunks = (total_bytes + size - 1) // size
+    piece = read_job_payload_slice(job_id, index * size, size) or b""
+    return {
+        "success": True,
+        "ready": True,
+        "job_id": job_id,
+        "index": index,
+        "chunk_size": size,
+        "total_bytes": total_bytes,
+        "total_chunks": total_chunks,
+        "bytes": len(piece),
+        "last": index >= total_chunks - 1,
+        "hex_data": piece.hex(),
     }
 
 
@@ -1959,9 +2006,10 @@ def job_hex(job_id: str):
     if not job:
         return {"success": False, "ready": False, "error": "Job not found"}
 
-    hex_data = job.get("hex_data") or ""
-    if not hex_data:
+    payload = load_job_payload(job_id)
+    if not payload:
         return {"success": True, "ready": False, "job_id": job_id, "hex_data": ""}
+    hex_data = payload.hex()
 
     return {
         "success": True,
