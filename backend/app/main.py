@@ -26,6 +26,7 @@ app.include_router(auth.router, tags=["Auth"])
 app.include_router(popups.router, prefix="/api", tags=["Popups"])
 
 
+
 # @app.on_event("startup")
 # def _startup():
 #     try:
@@ -41,7 +42,7 @@ def _startup():
     except Exception as e:
         print("food_type column check failed:", e)
     try:
-        popups.ensure_popup_tables()
+        popups.ensure_all_popup_tables()
     except Exception as e:
         print("popup table check failed:", e)
     cleanup_old_payloads()
