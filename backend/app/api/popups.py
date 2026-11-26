@@ -399,13 +399,28 @@ class Feature(BaseModel):
     icon: Optional[str] = None
 
 
+# class PopupIn(BaseModel):
+#     title: str
+#     description: Optional[str] = None
+#     message: Optional[str] = None
+#     features: List[Feature] = []
+#     image_url: Optional[str] = None
+#     version: Optional[str] = None
+#     button_text: str = "Got it"
+#     button_link: Optional[str] = None
+#     is_active: bool = True
+#     priority: int = 0
+#     start_at: Optional[datetime] = None
+#     end_at: Optional[datetime] = None
+
 class PopupIn(BaseModel):
     title: str
     description: Optional[str] = None
     message: Optional[str] = None
     features: List[Feature] = []
     image_url: Optional[str] = None
-    version: Optional[str] = None
+    version: Optional[str] = None          # Flutter / iOS
+    version_android: Optional[str] = None  # Android
     button_text: str = "Got it"
     button_link: Optional[str] = None
     is_active: bool = True
@@ -425,6 +440,28 @@ def require_admin(x_admin_key: str = Header(default="")) -> None:
         raise HTTPException(status_code=403, detail="Admin key required")
 
 
+# def _row_to_popup(row: dict) -> dict:
+#     try:
+#         features = json.loads(row.get("features") or "[]")
+#     except ValueError:
+#         features = []
+#     return {
+#         "id": row["id"],
+#         "title": row["title"],
+#         "description": row.get("message") or "",
+#         "message": row.get("message") or "",
+#         "features": features,
+#         "image_url": row.get("image_url"),
+#         "version": row.get("version"),
+#         "button_text": row.get("button_text") or "Got it",
+#         "button_link": row.get("button_link"),
+#         "is_active": bool(row.get("is_active")),
+#         "priority": row.get("priority") or 0,
+#         "start_at": row["start_at"].isoformat() if row.get("start_at") else None,
+#         "end_at": row["end_at"].isoformat() if row.get("end_at") else None,
+#     }
+
+
 def _row_to_popup(row: dict) -> dict:
     try:
         features = json.loads(row.get("features") or "[]")
@@ -437,7 +474,8 @@ def _row_to_popup(row: dict) -> dict:
         "message": row.get("message") or "",
         "features": features,
         "image_url": row.get("image_url"),
-        "version": row.get("version"),
+        "version": row.get("version"),  # Flutter / iOS
+        "version_android": row.get("version_android"),  # Android
         "button_text": row.get("button_text") or "Got it",
         "button_link": row.get("button_link"),
         "is_active": bool(row.get("is_active")),
@@ -447,6 +485,22 @@ def _row_to_popup(row: dict) -> dict:
     }
 
 
+# def _values(p: PopupIn):
+#     return (
+#         p.title.strip(),
+#         p.description if p.description is not None else p.message,
+#         json.dumps([f.model_dump() for f in p.features], ensure_ascii=False),
+#         p.image_url,
+#         p.version,
+#         p.button_text,
+#         p.button_link,
+#         1 if p.is_active else 0,
+#         p.priority,
+#         p.start_at,
+#         p.end_at,
+#     )
+
+
 def _values(p: PopupIn):
     return (
         p.title.strip(),
@@ -454,6 +508,7 @@ def _values(p: PopupIn):
         json.dumps([f.model_dump() for f in p.features], ensure_ascii=False),
         p.image_url,
         p.version,
+        p.version_android,
         p.button_text,
         p.button_link,
         1 if p.is_active else 0,
