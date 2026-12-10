@@ -1641,7 +1641,6 @@ function App() {
           hex_data: hex,
           product_id: productId,
           display_size: displaySize,
-          user_id: user?.id ?? null,
         },
         { timeout: 120000, maxBodyLength: Infinity, maxContentLength: Infinity }
     );
