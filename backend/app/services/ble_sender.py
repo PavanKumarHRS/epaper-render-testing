@@ -130,6 +130,7 @@ _EXTRA_COLUMNS = (
     ("prep_error", "VARCHAR(255) NULL"),
     ("chunked", "TINYINT(1) NOT NULL DEFAULT 0"),
     ("served_chunks", "INT NOT NULL DEFAULT 0"),
+    ("gateway_name", "VARCHAR(64) NULL"),
 )
 
 
@@ -158,6 +159,7 @@ def create_job(
     display_size: str = "3.52",
     preparing: bool = False,
     payload: Optional[bytes] = None,
+    gateway_name: Optional[str] = None,
 ) -> str:
     _ensure_table()
     job_id = str(uuid.uuid4())[:8]
@@ -170,8 +172,8 @@ def create_job(
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO ble_jobs (job_id, token_id, product_id, hex_data, stage, percent, "
-            "message, display_size, preparing) "
-            "VALUES (%s,%s,%s,%s,'pending_scan',0,'Queued',%s,%s)",
+            "message, display_size, preparing, gateway_name) "
+            "VALUES (%s,%s,%s,%s,'pending_scan',0,'Queued',%s,%s,%s)",
             (
                 job_id,
                 (token_id or "").strip(),
@@ -179,6 +181,7 @@ def create_job(
                 "",
                 (display_size or "3.52").strip(),
                 1 if preparing else 0,
+                (gateway_name or "").strip() or None,
             ),
         )
         conn.commit()
@@ -345,7 +348,10 @@ def get_pending_jobs() -> List[dict]:
         conn.close()
 
 
-def get_next_job(sizes: Optional[List[str]] = None) -> Optional[dict]:
+def get_next_job(
+    sizes: Optional[List[str]] = None,
+    gateway_name: Optional[str] = None,
+) -> Optional[dict]:
     """
     Atomically claim the oldest waiting job. Safe with multiple workers/ESPs:
     the UPDATE only succeeds for one caller (rowcount == 1).
@@ -368,6 +374,10 @@ def get_next_job(sizes: Optional[List[str]] = None) -> Optional[dict]:
         if sizes:
             size_sql = " AND display_size IN (" + ",".join(["%s"] * len(sizes)) + ")"
             size_args = tuple(sizes)
+        if gateway_name:
+            # a gateway only ever receives jobs created for its own gateway_name
+            size_sql += " AND gateway_name = %s"
+            size_args = size_args + (gateway_name,)
         for _ in range(5):
             cur.execute(
                 "SELECT job_id, token_id, product_id FROM ble_jobs "

@@ -24,6 +24,7 @@ from app.services.ble_sender import (
     get_next_job,
 )
 from app.services.database import get_connection
+from app.api.gateway import resolve_user_gateway
 
 CHUNK_BYTES = 21606
 # "compact" (default): 3.68 reply carries real bytes. Set BLE_REPLY_MODE=json to go back to \u00XX escapes.
@@ -46,6 +47,7 @@ class SendHexRequest(BaseModel):
     product_id: Optional[int] = None
     display_size: Optional[str] = "3.52"
     text: Optional[str] = None  # 3.68 only: text to show on the display
+    user_id: Optional[int] = None  # whose gateway should receive the job
 
 
 class StartRequest(BaseModel):
@@ -53,6 +55,7 @@ class StartRequest(BaseModel):
     device_name: Optional[str] = None   # alias used by some clients
     product_id: Optional[int] = None
     display_size: Optional[str] = "3.52"
+    user_id: Optional[int] = None
 
 
 class AttachHexRequest(BaseModel):
@@ -113,6 +116,15 @@ def update_send_status(
             conn.close()
     except Exception as e:
         print(f"[BLE] MySQL update failed: {e}", flush=True)
+
+
+def _gateway_check(user_id: Optional[int]):
+    """Send click: user -> users.gateway_name -> must be online. Returns (gateway_name, error_response)."""
+    gateway_name, err = resolve_user_gateway(user_id)
+    if err:
+        print(f"[BLE] send refused user_id={user_id}: {err}", flush=True)
+        return None, {"success": False, "error": err}
+    return gateway_name, None
 
 
 def _to_hex_string(data: bytes) -> str:
@@ -204,6 +216,10 @@ async def send_hex(req: SendHexRequest):
     token_id = req.token_id.strip()
     display_size = (req.display_size or "3.52").strip()
 
+    gateway_name, gw_err = await run_in_threadpool(_gateway_check, req.user_id)
+    if gw_err:
+        return gw_err
+
     # ---- 3.68 without hex_data: create the job FIRST, build the image in the background ----
     # (when the browser sends hex_data for 3.68 it goes through the normal path below)
     if display_size == "3.68" and not (req.hex_data and str(req.hex_data).strip()):
@@ -213,6 +229,7 @@ async def send_hex(req: SendHexRequest):
             product_id=req.product_id,
             display_size=display_size,
             preparing=True,
+            gateway_name=gateway_name,
         )
         update_job(job_id, stage="pending_scan", percent=5, message="Preparing image...")
         update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
@@ -253,6 +270,7 @@ async def send_hex(req: SendHexRequest):
         product_id=req.product_id,
         display_size=display_size,
         payload=payload,
+        gateway_name=gateway_name,
     )
 
     # also keep raw length in job if update_job supports extra fields
@@ -303,12 +321,17 @@ async def send_bin(
     token_id: str,
     display_size: str = "3.68",
     product_id: Optional[int] = None,
+    user_id: Optional[int] = None,
 ):
     """Browser uploads the REAL image bytes (application/octet-stream): no hex, half the upload."""
     token_id = (token_id or "").strip()
     if not token_id:
         return {"success": False, "error": "token_id required"}
     display_size = (display_size or "3.68").strip()
+
+    gateway_name, gw_err = await run_in_threadpool(_gateway_check, user_id)
+    if gw_err:
+        return gw_err
 
     payload = await request.body()
     if not payload:
@@ -324,6 +347,7 @@ async def send_bin(
         product_id=product_id,
         display_size=display_size,
         payload=payload,
+        gateway_name=gateway_name,
     )
     update_job(job_id, stage="pending_scan", percent=5, message=f"Queued ({len(payload)} bytes)")
     update_send_status(status="pending", product_id=product_id, token_id=token_id)
@@ -355,10 +379,12 @@ def ble_status(job_id: str):
 # ====================== ESP ======================
 
 @router.get("/next-job")
-def next_job(size: Optional[str] = None):
+def next_job(size: Optional[str] = None, gateway_name: Optional[str] = None):
     # ?size=3.68 or ?size=3.52,2.9 lets one gateway take only the jobs its firmware can handle.
     sizes = [s.strip() for s in size.split(",") if s.strip()] if size else BLE_UNTAGGED_POLL_SIZES
-    job = get_next_job(sizes or None)
+    # ?gateway_name=GW1 -> the gateway only gets jobs created for it.
+    # (without it: old behaviour, any job. Remove once all ESP firmware sends gateway_name.)
+    job = get_next_job(sizes or None, (gateway_name or "").strip() or None)
     if not job:
         return {"success": True, "job": None}
 
@@ -635,11 +661,16 @@ async def start_job(req: StartRequest):
     if not token_id:
         return {"success": False, "error": "token_id (device name) required"}
 
+    gateway_name, gw_err = await run_in_threadpool(_gateway_check, req.user_id)
+    if gw_err:
+        return gw_err
+
     job_id = create_job(
         token_id=token_id,
         hex_data="",
         product_id=req.product_id,
         display_size=(req.display_size or "3.52").strip(),
+        gateway_name=gateway_name,
     )
     update_job(job_id, stage="pending_scan", percent=5, message="Waiting for ESP to scan")
     update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
