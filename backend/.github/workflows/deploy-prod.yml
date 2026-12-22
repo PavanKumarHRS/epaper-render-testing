@@ -1,0 +1,94 @@
+# PRODUCTION deploy — MANUAL ONLY.
+# Never runs on push. Requires GitHub Environment "production" with required reviewers.
+name: Deploy — PROD (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy-prod" to confirm production deploy'
+        required: true
+        default: ""
+      image_tag:
+        description: "Image tag to promote (use a tag already tested on DEV, e.g. dev-abc1234)"
+        required: true
+        default: ""
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Confirm intent
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate confirmation text
+        run: |
+          if [ "${{ inputs.confirm }}" != "deploy-prod" ]; then
+            echo "You must type exactly: deploy-prod"
+            exit 1
+          fi
+          if [ -z "${{ inputs.image_tag }}" ]; then
+            echo "image_tag is required (promote a DEV-tested build)"
+            exit 1
+          fi
+          echo "Confirmed PROD deploy of tag: ${{ inputs.image_tag }}"
+
+  test:
+    name: Final test gate before PROD
+    needs: guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest tests/ -q
+
+  deploy-prod:
+    name: Deploy to PRODUCTION
+    needs: [guard, test]
+    runs-on: ubuntu-latest
+    # GitHub Environment protection: Settings → Environments → production
+    # → Required reviewers (at least 1 person must approve)
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy over SSH
+        env:
+          APP_ENV: prod
+          CONFIRM_PROD: "yes"
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          DEPLOY_HOST: ${{ secrets.PROD_HOST }}
+          DEPLOY_USER: ${{ secrets.PROD_USER }}
+          DEPLOY_PATH: ${{ secrets.PROD_PATH }}
+          SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
+            echo "PROD_HOST / PROD_USER / PROD_SSH_KEY secrets required for production deploy."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          export SSH_KEY_PATH=~/.ssh/id_rsa
+          chmod +x scripts/deploy.sh
+          ./scripts/deploy.sh
+
+      - name: Smoke check PROD
+        env:
+          PROD_HEALTH_URL: ${{ secrets.PROD_HEALTH_URL }}
+        run: |
+          if [ -n "$PROD_HEALTH_URL" ]; then
+            sleep 5
+            curl -sf "$PROD_HEALTH_URL" | tee /tmp/health.json
+            grep -q ok /tmp/health.json
+          else
+            echo "PROD_HEALTH_URL not set — skip external smoke check"
+          fi
