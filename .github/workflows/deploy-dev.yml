@@ -1,0 +1,129 @@
+# Deploy to DEV only after CI tests pass.
+# Trigger: push to develop/dev, or manual.
+# Does NOT touch production.
+name: Deploy — DEV
+
+on:
+  push:
+    branches: [develop, dev]
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type deploy-dev to confirm"
+        required: true
+        default: ""
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  # Re-run tests so deploy never depends only on a previous green check
+  test:
+    name: Re-test before DEV deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install + test
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest tests/ -q
+
+  build:
+    name: Build DEV image
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image tag
+        id: meta
+        run: |
+          TAG="dev-${GITHUB_SHA::8}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Building tag $TAG"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Optional: login + push to your registry (GHCR example)
+      # Uncomment and set secrets when ready:
+      # - name: Login to GHCR
+      #   uses: docker/login-action@v3
+      #   with:
+      #     registry: ghcr.io
+      #     username: ${{ github.actor }}
+      #     password: ${{ secrets.GITHUB_TOKEN }}
+      #
+      # - name: Build and push
+      #   uses: docker/build-push-action@v6
+      #   with:
+      #     context: .
+      #     push: true
+      #     tags: ghcr.io/${{ github.repository }}/epaper-api:${{ steps.meta.outputs.tag }},ghcr.io/${{ github.repository }}/epaper-api:dev
+
+      - name: Build image (no push if registry not configured)
+        run: |
+          docker build -t epaper-api:${{ steps.meta.outputs.tag }} -t epaper-api:dev .
+          docker images | head -5
+
+  deploy-dev:
+    name: Deploy to DEV server
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: development
+      # Configure URL in GitHub → Settings → Environments → development
+      # url: https://dev-api.example.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Confirm manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ inputs.confirm }}" != "deploy-dev" ]; then
+            echo "Type exactly: deploy-dev"
+            exit 1
+          fi
+
+      - name: Deploy over SSH
+        # Requires GitHub secrets:
+        #   DEV_HOST, DEV_USER, DEV_SSH_KEY
+        # Optional: DEV_PATH (default /opt/epaper-backend)
+        env:
+          APP_ENV: dev
+          DEPLOY_HOST: ${{ secrets.DEV_HOST }}
+          DEPLOY_USER: ${{ secrets.DEV_USER }}
+          DEPLOY_PATH: ${{ secrets.DEV_PATH }}
+          SSH_PRIVATE_KEY: ${{ secrets.DEV_SSH_KEY }}
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ] || [ -z "$SSH_PRIVATE_KEY" ]; then
+            echo "::warning::DEV_HOST / DEV_USER / DEV_SSH_KEY secrets not set."
+            echo "Skipping remote deploy. Image was built; configure secrets to enable SSH deploy."
+            echo "See DEPLOY.md for setup."
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          export SSH_KEY_PATH=~/.ssh/id_rsa
+          export IMAGE_TAG=dev
+          chmod +x scripts/deploy.sh
+          ./scripts/deploy.sh
+
+      - name: Smoke check DEV (optional)
+        env:
+          DEV_HEALTH_URL: ${{ secrets.DEV_HEALTH_URL }}
+        run: |
+          if [ -n "$DEV_HEALTH_URL" ]; then
+            curl -sf "$DEV_HEALTH_URL" | tee /tmp/health.json
+            grep -q ok /tmp/health.json
+          else
+            echo "DEV_HEALTH_URL not set — skip external smoke check"
+          fi
