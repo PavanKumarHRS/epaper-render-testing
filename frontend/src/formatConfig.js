@@ -14,9 +14,40 @@ export const FORMAT_DEFAULTS = {
 
 const STORAGE_KEY = 'epaper_format';
 
+// The saved format includes the customer's logo and background images.
+// Keep one copy PER LOGIN, otherwise two customers on the same computer would see each other's.
+function currentUserId() {
+    try {
+        return JSON.parse(localStorage.getItem('epaper_user') || 'null')?.id ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function storageKey() {
+    const id = currentUserId();
+    return id != null ? `${STORAGE_KEY}:${id}` : STORAGE_KEY;
+}
+
+function readStored() {
+    const key = storageKey();
+    let raw = localStorage.getItem(key);
+    if (!raw && key !== STORAGE_KEY) {
+        // Saved before this update: the first login that opens the app takes it over,
+        // and the shared copy is removed so the next customer starts clean.
+        const legacy = localStorage.getItem(STORAGE_KEY);
+        if (legacy) {
+            localStorage.setItem(key, legacy);
+            localStorage.removeItem(STORAGE_KEY);
+            raw = legacy;
+        }
+    }
+    return raw;
+}
+
 export function loadFormat() {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = readStored();
         if (!raw) return { ...FORMAT_DEFAULTS };
         const parsed = JSON.parse(raw);
         return {
@@ -49,7 +80,7 @@ export function saveFormat(data) {
         pro_allergens: Array.isArray(data?.pro_allergens) ? data.pro_allergens : [],
         contains: Array.isArray(data?.contains) ? data.contains : [],
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    localStorage.setItem(storageKey(), JSON.stringify(merged));
     return merged;
 }
 

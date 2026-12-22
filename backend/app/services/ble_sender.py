@@ -131,6 +131,7 @@ _EXTRA_COLUMNS = (
     ("chunked", "TINYINT(1) NOT NULL DEFAULT 0"),
     ("served_chunks", "INT NOT NULL DEFAULT 0"),
     ("gateway_name", "VARCHAR(64) NULL"),
+    ("user_id", "INT NULL"),  # who created the job (status/attach checks ownership)
 )
 
 
@@ -160,6 +161,7 @@ def create_job(
     preparing: bool = False,
     payload: Optional[bytes] = None,
     gateway_name: Optional[str] = None,
+    user_id: Optional[int] = None,
 ) -> str:
     _ensure_table()
     job_id = str(uuid.uuid4())[:8]
@@ -172,8 +174,8 @@ def create_job(
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO ble_jobs (job_id, token_id, product_id, hex_data, stage, percent, "
-            "message, display_size, preparing, gateway_name) "
-            "VALUES (%s,%s,%s,%s,'pending_scan',0,'Queued',%s,%s,%s)",
+            "message, display_size, preparing, gateway_name, user_id) "
+            "VALUES (%s,%s,%s,%s,'pending_scan',0,'Queued',%s,%s,%s,%s)",
             (
                 job_id,
                 (token_id or "").strip(),
@@ -182,6 +184,7 @@ def create_job(
                 (display_size or "3.52").strip(),
                 1 if preparing else 0,
                 (gateway_name or "").strip() or None,
+                user_id,
             ),
         )
         conn.commit()

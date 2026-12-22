@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from typing import Optional, List, Any
 
 import mysql.connector
+from mysql.connector import pooling
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -17,14 +20,61 @@ MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "epaper")
 
 
+_CONNECT_ARGS = dict(
+    host=MYSQL_HOST,
+    port=MYSQL_PORT,
+    user=MYSQL_USER,
+    password=MYSQL_PASSWORD,
+    database=MYSQL_DATABASE,
+)
+
+# Connections are reused instead of opened for every query (the old code opened one per call).
+# conn.close() everywhere in the code now hands the connection back to the pool.
+MYSQL_POOL_SIZE = int(os.getenv("MYSQL_POOL_SIZE", "10"))
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                _pool = pooling.MySQLConnectionPool(
+                    pool_name="epaper",
+                    pool_size=max(1, min(MYSQL_POOL_SIZE, 32)),
+                    pool_reset_session=True,  # rolls back any open transaction when handed back
+                    **_CONNECT_ARGS,
+                )
+    return _pool
+
+
+_last_pool_warning = 0.0
+
+
+def _warn_pool_exhausted() -> None:
+    """Log at most once a minute (a busy moment must not flood the log)."""
+    global _last_pool_warning
+    now = time.time()
+    if now - _last_pool_warning > 60:
+        _last_pool_warning = now
+        print(
+            f"[db] connection pool ({MYSQL_POOL_SIZE}) exhausted - using direct connections. "
+            "Raise MYSQL_POOL_SIZE if this repeats.",
+            flush=True,
+        )
+
+
 def get_connection():
-    return mysql.connector.connect(
-        host=MYSQL_HOST,
-        port=MYSQL_PORT,
-        user=MYSQL_USER,
-        password=MYSQL_PASSWORD,
-        database=MYSQL_DATABASE,
-    )
+    try:
+        conn = _get_pool().get_connection()
+        if not conn.is_connected():  # MySQL closed an idle connection
+            conn.reconnect(attempts=2, delay=0)
+        return conn
+    except mysql.connector.errors.PoolError:
+        # Pool exhausted: never fail the request, open a plain connection instead.
+        _warn_pool_exhausted()
+        return mysql.connector.connect(**_CONNECT_ARGS)
 
 
 def get_all_products(user_id: Optional[int] = None) -> List[dict]:

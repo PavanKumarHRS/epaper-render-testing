@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { createProduct } from '../services/api';
+import { useEffect, useState } from 'react';
+import { createProduct, getTagConfig, generateTags } from '../services/api';
 
 export default function AddTokenModal({ open, onClose, onDone }) {
     const [startToken, setStartToken] = useState('');
@@ -7,7 +7,44 @@ export default function AddTokenModal({ open, onClose, onDone }) {
     const [loading, setLoading] = useState(false);
     const [preview, setPreview] = useState([]);
 
+    // Tag range assigned to this user by admin, e.g. { prefix: 'AB', count: 100, created: 40 }
+    const [tagCfg, setTagCfg] = useState(null);
+    const [cfgLoading, setCfgLoading] = useState(false);
+
+    useEffect(() => {
+        if (!open) return;
+        setCfgLoading(true);
+        getTagConfig()
+            .then((res) => setTagCfg(res.data))
+            .catch(() => setTagCfg({ prefix: null, count: 0, created: 0 }))
+            .finally(() => setCfgLoading(false));
+    }, [open]);
+
     if (!open) return null;
+
+    const assigned = !!tagCfg?.prefix;
+
+    // Assigned users: create every missing PREFIX1..PREFIXcount in one go.
+    const handleGenerateAssigned = async () => {
+        setLoading(true);
+        try {
+            const res = await generateTags();
+            const { created, already_existed } = res.data;
+            alert(
+                created > 0
+                    ? `Created ${created} tokens` +
+                      (already_existed ? ` (${already_existed} already existed)` : '')
+                    : 'All your tokens already exist'
+            );
+            onDone();
+            onClose();
+        } catch (err) {
+            console.error(err);
+            alert(err?.response?.data?.detail || 'Failed to create tokens');
+        } finally {
+            setLoading(false);
+        }
+    };
 
     // Generate next token IDs (e.g. JE51 → JE52, JE53...)
     const generateIds = (start, total) => {
@@ -95,6 +132,37 @@ export default function AddTokenModal({ open, onClose, onDone }) {
 
                 <p className="note">Note: Add tokens before adding product details</p>
 
+                {cfgLoading && <p className="note">Loading your tag range…</p>}
+
+                {!cfgLoading && assigned && (
+                    <>
+                        <div className="form-row">
+                            <label>Your tokens</label>
+                            <strong>
+                                {tagCfg.prefix}1 – {tagCfg.prefix}{tagCfg.count}
+                            </strong>
+                        </div>
+                        <p className="note">
+                            {tagCfg.created} of {tagCfg.count} already created.
+                        </p>
+                        <div className="modal-actions" style={{ justifyContent: 'flex-start', gap: 10 }}>
+                            <button
+                                type="button"
+                                className="btn success"
+                                onClick={handleGenerateAssigned}
+                                disabled={loading || tagCfg.created >= tagCfg.count}
+                            >
+                                {loading
+                                    ? 'Generating...'
+                                    : tagCfg.created >= tagCfg.count
+                                    ? 'All tokens created'
+                                    : `Generate ${tagCfg.prefix}1 – ${tagCfg.prefix}${tagCfg.count}`}
+                            </button>
+                        </div>
+                    </>
+                )}
+
+                {!cfgLoading && !assigned && (<>
                 <div className="form-row">
                     <label>Start Token ID</label>
                     <input
@@ -139,6 +207,7 @@ export default function AddTokenModal({ open, onClose, onDone }) {
                         </div>
                     </div>
                 )}
+                </>)}
             </div>
         </div>
     );

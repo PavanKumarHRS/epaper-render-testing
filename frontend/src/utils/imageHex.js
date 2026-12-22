@@ -1063,7 +1063,7 @@ function quantizePixel(r, g, b, a) {
     return 'white';
 }
 
-function bitmapToHexThreeColor(canvas) {
+function bitmapToHexThreeColor(canvas, allowRed = true) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const w = canvas.width;
     const h = canvas.height;
@@ -1088,9 +1088,12 @@ function bitmapToHexThreeColor(canvas) {
                     data[i + 3]
                 );
 
-                if (level === 'red') {
+                // account without red: red ink is printed black instead
+                const ink = level === 'red' && !allowRed ? 'black' : level;
+
+                if (ink === 'red') {
                     bRed |= 1 << (7 - bit);
-                } else if (level === 'black') {
+                } else if (ink === 'black') {
                     bBlack |= 1 << (7 - bit);
                 }
                 // white → leave both bits 0 (before invert)
@@ -1108,6 +1111,30 @@ function bitmapToHexThreeColor(canvas) {
     return `start#${layerBlack}2A${layerRed}#end`;
 }
 
+/**
+ * Black & white tags: everything is drawn in black. Red ink on white is a linear blend
+ * (255, 255*(1-a), 255*(1-a)), so replacing red by the minimum channel gives exactly what
+ * drawing the same text/icon in black would give, with the same anti-aliasing.
+ * Grey, black and white pixels are not touched.
+ */
+function forceBlackInk(canvas) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        if (r > g || r > b) {
+            const m = Math.min(r, g, b);
+            d[i] = m;
+            d[i + 1] = m;
+            d[i + 2] = m;
+        }
+    }
+    ctx.putImageData(img, 0, 0);
+}
+
 export async function generateImageAndHex(product, options = {}) {
     await loadAppFonts();
     const displaySize =
@@ -1116,9 +1143,13 @@ export async function generateImageAndHex(product, options = {}) {
             : '3.52';
 
     const canvas = await drawProductCanvas(product, displaySize, options);
+    if (options.monochrome) forceBlackInk(canvas); // black & white tags: all text/icons black
     const dataUrl = canvas.toDataURL('image/png');
     const rotated = rotate90AndMirror(canvas);
-    const hex = bitmapToHexThreeColor(rotated);
+    const hex = bitmapToHexThreeColor(
+        rotated,
+        !options.allowedColors || options.allowedColors.includes('red')
+    );
 
     if (displaySize === '3.52' && hex.length !== 43212) {
         console.warn('[imageHex] length', hex.length, 'expected 43212');
@@ -1273,13 +1304,188 @@ export async function generateImageAndHex368(product, options = {}) {
     const { data } = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h);
 
     const usesColorArt = !!(options.bg_image || options.logo_image || product.food_type === 'veg');
-    const codes = stuckiDither368(data, w, h, usesColorArt ? ALL_COLORS_368 : ACTIVE_COLORS_368);
+    // only dither with the colours this account may use (null = no restriction)
+    const allowed = options.allowedColors;
+    const limit = (list) => (allowed ? list.filter((c) => allowed.includes(c)) : list);
+    const codes = stuckiDither368(
+        data, w, h,
+        limit(usesColorArt ? ALL_COLORS_368 : ACTIVE_COLORS_368)
+    );
     const { data: payload, bytes } = packHex368(codes, w, h);
 
     if (bytes !== PAYLOAD_368_BYTES) {
         console.warn('[imageHex] 3.68 bytes', bytes, 'expected', PAYLOAD_368_BYTES);
     }
     return { dataUrl, binary: payload, width: w, height: h, length: bytes, mode: 'sixColor368' };
+}
+
+/* ===== 2.9" black & white and four-colour panels =====
+ * Port of the Flutter app's doTheImageThreeColor() (modes "Black&White" and "fourColor").
+ * Same steps, same numbers:
+ *   1. rotate 90 deg + mirror:  (x, y) -> (srcH-1-y, srcW-1-x)
+ *   2. nearest-neighbour scale to 128 x 296
+ *   3. Black&White : 1 bit per pixel, MSB first, white = 1 (r+g+b > 380), black = 0
+ *      fourColor   : Floyd-Steinberg on the pure colours, 2 bits per pixel, 4 pixels per byte
+ *                    (p0<<6)|(p1<<4)|(p2<<2)|p3   codes: 0 black, 1 white, 2 yellow, 3 red
+ *   4. upper-case hex text  "start#" + hex + "#end"
+ *      B&W = 9,472 hex chars, four colour = 18,944 hex chars
+ * Pure function (no canvas) so it can be tested against the Flutter code.
+ */
+const W29 = 128;
+const H29 = 296;
+const FOUR_COLOR_PALETTE_29 = [
+    { code: 0, name: 'black', rgb: [0, 0, 0] },
+    { code: 1, name: 'white', rgb: [255, 255, 255] },
+    { code: 2, name: 'yellow', rgb: [255, 255, 0] },
+    { code: 3, name: 'red', rgb: [255, 0, 0] },
+];
+
+export function encode29(rgba, srcW, srcH, mode, allowedColors = null) {
+    // 1. rotate 90 + mirror
+    const rotW = srcH;
+    const rotH = srcW;
+    const rotated = new Uint8Array(rotW * rotH * 4);
+    for (let y = 0; y < srcH; y++) {
+        for (let x = 0; x < srcW; x++) {
+            const si = (y * srcW + x) * 4;
+            const nx = rotW - 1 - y;
+            const ny = srcW - 1 - x;
+            const di = (ny * rotW + nx) * 4;
+            rotated[di] = rgba[si];
+            rotated[di + 1] = rgba[si + 1];
+            rotated[di + 2] = rgba[si + 2];
+            rotated[di + 3] = rgba[si + 3];
+        }
+    }
+
+    // 2. scale to 128 x 296
+    const pixels = new Uint8Array(W29 * H29 * 4);
+    for (let y = 0; y < H29; y++) {
+        const sy = Math.min(rotH - 1, Math.max(0, Math.floor((y * rotH) / H29)));
+        for (let x = 0; x < W29; x++) {
+            const sx = Math.min(rotW - 1, Math.max(0, Math.floor((x * rotW) / W29)));
+            const si = (sy * rotW + sx) * 4;
+            const di = (y * W29 + x) * 4;
+            pixels[di] = rotated[si];
+            pixels[di + 1] = rotated[si + 1];
+            pixels[di + 2] = rotated[si + 2];
+            pixels[di + 3] = rotated[si + 3];
+        }
+    }
+
+    const toHex = (bytes) => {
+        let out = '';
+        for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0').toUpperCase();
+        return out;
+    };
+
+    // 3a. black & white
+    if (mode === 'Black&White' || mode === 'blackWhiteColor') {
+        const packed = new Uint8Array((W29 * H29) / 8);
+        for (let y = 0; y < H29; y++) {
+            for (let x = 0; x < W29; x++) {
+                const index = y * W29 + x;
+                const i = index * 4;
+                const gray = pixels[i] + pixels[i + 1] + pixels[i + 2]; // 0..765
+                const bw = gray > 380 ? 1 : 0;
+                packed[index >> 3] |= bw << (7 - (index % 8));
+            }
+        }
+        return `start#${toHex(packed)}#end`;
+    }
+
+    // 3b. four colour, Floyd-Steinberg
+    if (mode === 'fourColor') {
+        let palette = allowedColors
+            ? FOUR_COLOR_PALETTE_29.filter((p) => allowedColors.includes(p.name))
+            : FOUR_COLOR_PALETTE_29;
+        if (palette.length < 2) palette = FOUR_COLOR_PALETTE_29.slice(0, 2);
+
+        const total = W29 * H29;
+        const indices = new Uint8Array(total);
+        const work = Int32Array.from(pixels); // may leave 0..255 while errors spread
+
+        const add = (nx, ny, factor, er, eg, eb) => {
+            if (nx < 0 || nx >= W29 || ny < 0 || ny >= H29) return;
+            const idx = (ny * W29 + nx) * 4;
+            work[idx] += Math.trunc((er * factor) / 16);
+            work[idx + 1] += Math.trunc((eg * factor) / 16);
+            work[idx + 2] += Math.trunc((eb * factor) / 16);
+        };
+
+        for (let y = 0; y < H29; y++) {
+            for (let x = 0; x < W29; x++) {
+                const index = y * W29 + x;
+                const i = index * 4;
+                const r = Math.min(255, Math.max(0, work[i]));
+                const g = Math.min(255, Math.max(0, work[i + 1]));
+                const b = Math.min(255, Math.max(0, work[i + 2]));
+
+                let best = palette[0];
+                let bestDist = Infinity;
+                for (const p of palette) {
+                    const dr = r - p.rgb[0];
+                    const dg = g - p.rgb[1];
+                    const db = b - p.rgb[2];
+                    const dist = dr * dr + dg * dg + db * db;
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = p;
+                    }
+                }
+                indices[index] = best.code;
+
+                const er = r - best.rgb[0];
+                const eg = g - best.rgb[1];
+                const eb = b - best.rgb[2];
+                add(x + 1, y, 7, er, eg, eb);
+                add(x - 1, y + 1, 3, er, eg, eb);
+                add(x, y + 1, 5, er, eg, eb);
+                add(x + 1, y + 1, 1, er, eg, eb);
+            }
+        }
+
+        const packed = new Uint8Array(total / 4);
+        let pi = 0;
+        for (let k = 0; k < packed.length; k++) {
+            const p0 = indices[pi++];
+            const p1 = indices[pi++];
+            const p2 = indices[pi++];
+            const p3 = indices[pi++];
+            packed[k] = ((p0 << 6) | (p1 << 4) | (p2 << 2) | p3) & 0xff;
+        }
+        return `start#${toHex(packed)}#end`;
+    }
+
+    throw new Error(`Unsupported 2.9" mode: ${mode}`);
+}
+
+/** Draw the tag, flatten onto white (no transparent pixels), return raw RGBA of the 296 x 128 picture. */
+async function render29(product, options) {
+    await loadAppFonts();
+    const canvas = await drawProductCanvas(product, '2.9', options);
+    const dataUrl = canvas.toDataURL('image/png');
+    const flat = document.createElement('canvas');
+    flat.width = canvas.width;
+    flat.height = canvas.height;
+    const ctx = flat.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, flat.width, flat.height);
+    ctx.drawImage(canvas, 0, 0);
+    const { data } = ctx.getImageData(0, 0, flat.width, flat.height);
+    return { dataUrl, data, width: flat.width, height: flat.height };
+}
+
+export async function generateImageAndHex29FourColor(product, options = {}) {
+    const { dataUrl, data, width, height } = await render29(product, options);
+    const hex = encode29(data, width, height, 'fourColor', options.allowedColors || null);
+    return { dataUrl, hex, width: W29, height: H29, length: hex.length, mode: 'fourColor29' };
+}
+
+export async function generateImageAndHex29BlackWhite(product, options = {}) {
+    const { dataUrl, data, width, height } = await render29(product, options);
+    const hex = encode29(data, width, height, 'Black&White');
+    return { dataUrl, hex, width: W29, height: H29, length: hex.length, mode: 'blackWhite29' };
 }
 
 export async function generatePreviewDataUrl(product, options = {}) {

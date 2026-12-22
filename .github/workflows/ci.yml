@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main, master, develop, dev]
 
+defaults:
+  run:
+    working-directory: backend
+
 jobs:
   test:
     name: Lint + Unit tests
@@ -13,13 +17,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Debug paths
-        run: |
-          pwd
-          ls -la
-          ls -la backend
-          ls -la backend/requirements.txt
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -29,20 +26,22 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
 
       - name: Install dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt -r requirements-dev.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Lint (ruff)
-        run: |
-          cd backend
-          ruff check app tests --output-format=github || true
+        run: ruff check app tests --output-format=github || true
 
       - name: Run tests
         env:
           APP_ENV: test
           MYSQL_HOST: 127.0.0.1
           MYSQL_PASSWORD: unused
-        run: |
-          cd backend
-          pytest tests/ --cov=app --cov-report=term-missing --cov-fail-under=0
+        run: pytest tests/ --cov=app --cov-report=term-missing --cov-fail-under=0
+
+      - name: Upload coverage (optional artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: backend/.coverage
+          if-no-files-found: ignore

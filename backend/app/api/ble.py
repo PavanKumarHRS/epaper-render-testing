@@ -1,5 +1,5 @@
 #claud code logo and bg
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
@@ -25,6 +25,8 @@ from app.services.ble_sender import (
 )
 from app.services.database import get_connection
 from app.api.gateway import resolve_user_gateway
+from app.api.permissions import check_send_allowed, check_payload_colors
+from app.security import get_current_user, require_gateway_key, REQUIRE_GATEWAY_NAME
 
 CHUNK_BYTES = 21606
 # "compact" (default): 3.68 reply carries real bytes. Set BLE_REPLY_MODE=json to go back to \u00XX escapes.
@@ -48,6 +50,8 @@ class SendHexRequest(BaseModel):
     display_size: Optional[str] = "3.52"
     text: Optional[str] = None  # 3.68 only: text to show on the display
     user_id: Optional[int] = None  # whose gateway should receive the job
+    gateway_name: Optional[str] = None  # which of the user's gateways (dropdown)
+    panel: Optional[str] = None  # tag hardware chosen in the dashboard, e.g. "3.52-3c"
 
 
 class StartRequest(BaseModel):
@@ -56,6 +60,8 @@ class StartRequest(BaseModel):
     product_id: Optional[int] = None
     display_size: Optional[str] = "3.52"
     user_id: Optional[int] = None
+    gateway_name: Optional[str] = None
+    panel: Optional[str] = None
 
 
 class AttachHexRequest(BaseModel):
@@ -118,11 +124,24 @@ def update_send_status(
         print(f"[BLE] MySQL update failed: {e}", flush=True)
 
 
-def _gateway_check(user_id: Optional[int]):
-    """Send click: user -> users.gateway_name -> must be online. Returns (gateway_name, error_response)."""
-    gateway_name, err = resolve_user_gateway(user_id)
+def _gateway_check(
+    user_id: Optional[int],
+    selected: Optional[str] = None,
+    display_size: str = "3.52",
+    panel: Optional[str] = None,
+):
+    """
+    Send click. In order: payment received + size enabled for this user, then the
+    selected gateway must belong to the user and be online.
+    Returns (gateway_name, error_response).
+    """
+    err = check_send_allowed(user_id, display_size, panel)
     if err:
         print(f"[BLE] send refused user_id={user_id}: {err}", flush=True)
+        return None, {"success": False, "error": err}
+    gateway_name, err = resolve_user_gateway(user_id, selected)
+    if err:
+        print(f"[BLE] send refused user_id={user_id} gateway={selected}: {err}", flush=True)
         return None, {"success": False, "error": err}
     return gateway_name, None
 
@@ -209,14 +228,17 @@ def _wait_until_prepared(job_id: str, seconds=PREPARE_WAIT_SECONDS):
 
 
 @router.post("/send-hex")
-async def send_hex(req: SendHexRequest):
+async def send_hex(req: SendHexRequest, current: dict = Depends(get_current_user)):
+    user_id = current["id"]  # from the token; any user_id in the body is ignored
     if not req.token_id or not str(req.token_id).strip():
         return {"success": False, "error": "token_id required"}
 
     token_id = req.token_id.strip()
     display_size = (req.display_size or "3.52").strip()
 
-    gateway_name, gw_err = await run_in_threadpool(_gateway_check, req.user_id)
+    gateway_name, gw_err = await run_in_threadpool(
+        _gateway_check, user_id, req.gateway_name, display_size, req.panel
+    )
     if gw_err:
         return gw_err
 
@@ -230,6 +252,7 @@ async def send_hex(req: SendHexRequest):
             display_size=display_size,
             preparing=True,
             gateway_name=gateway_name,
+            user_id=user_id,
         )
         update_job(job_id, stage="pending_scan", percent=5, message="Preparing image...")
         update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
@@ -262,6 +285,9 @@ async def send_hex(req: SendHexRequest):
         bad = _check_368(payload)
         if bad:
             return {"success": False, "error": bad}
+    bad = await run_in_threadpool(check_payload_colors, user_id, display_size, payload, req.panel)
+    if bad:
+        return {"success": False, "error": bad}
 
     hex_str = _to_hex_string(payload)  # only used for the log line below
 
@@ -271,6 +297,7 @@ async def send_hex(req: SendHexRequest):
         display_size=display_size,
         payload=payload,
         gateway_name=gateway_name,
+        user_id=user_id,
     )
 
     # also keep raw length in job if update_job supports extra fields
@@ -321,15 +348,18 @@ async def send_bin(
     token_id: str,
     display_size: str = "3.68",
     product_id: Optional[int] = None,
-    user_id: Optional[int] = None,
+    gateway_name: Optional[str] = None,
+    panel: Optional[str] = None,
+    current: dict = Depends(get_current_user),
 ):
+    user_id = current["id"]
     """Browser uploads the REAL image bytes (application/octet-stream): no hex, half the upload."""
     token_id = (token_id or "").strip()
     if not token_id:
         return {"success": False, "error": "token_id required"}
     display_size = (display_size or "3.68").strip()
 
-    gateway_name, gw_err = await run_in_threadpool(_gateway_check, user_id)
+    gateway_name, gw_err = await run_in_threadpool(_gateway_check, user_id, gateway_name, display_size, panel)
     if gw_err:
         return gw_err
 
@@ -340,6 +370,9 @@ async def send_bin(
         bad = _check_368(payload)
         if bad:
             return {"success": False, "error": bad}
+    bad = await run_in_threadpool(check_payload_colors, user_id, display_size, payload, panel)
+    if bad:
+        return {"success": False, "error": bad}
 
     job_id = await run_in_threadpool(
         create_job,
@@ -348,6 +381,7 @@ async def send_bin(
         display_size=display_size,
         payload=payload,
         gateway_name=gateway_name,
+        user_id=user_id,
     )
     update_job(job_id, stage="pending_scan", percent=5, message=f"Queued ({len(payload)} bytes)")
     update_send_status(status="pending", product_id=product_id, token_id=token_id)
@@ -363,9 +397,17 @@ async def send_bin(
     }
 
 
-@router.get("/status/{job_id}")
-def ble_status(job_id: str):
+def _own_job(job_id: str, current: dict) -> Optional[dict]:
+    """The job if it was created by this user, else None."""
     job = get_job(job_id)
+    if not job or job.get("user_id") != current["id"]:
+        return None
+    return job
+
+
+@router.get("/status/{job_id}")
+def ble_status(job_id: str, current: dict = Depends(get_current_user)):
+    job = _own_job(job_id, current)
     if not job:
         return {"success": False, "error": "Job not found"}
 
@@ -378,8 +420,10 @@ def ble_status(job_id: str):
 
 # ====================== ESP ======================
 
-@router.get("/next-job")
+@router.get("/next-job", dependencies=[Depends(require_gateway_key)])
 def next_job(size: Optional[str] = None, gateway_name: Optional[str] = None):
+    if REQUIRE_GATEWAY_NAME and not (gateway_name or "").strip():
+        raise HTTPException(status_code=400, detail="gateway_name required")
     # ?size=3.68 or ?size=3.52,2.9 lets one gateway take only the jobs its firmware can handle.
     sizes = [s.strip() for s in size.split(",") if s.strip()] if size else BLE_UNTAGGED_POLL_SIZES
     # ?gateway_name=GW1 -> the gateway only gets jobs created for it.
@@ -401,12 +445,12 @@ def next_job(size: Optional[str] = None, gateway_name: Optional[str] = None):
     }
 
 
-@router.get("/jobs")
+@router.get("/jobs", dependencies=[Depends(require_gateway_key)])
 def list_pending_jobs():
     return {"success": True, "jobs": get_pending_jobs()}
 
 
-@router.post("/connect-status")
+@router.post("/connect-status", dependencies=[Depends(require_gateway_key)])
 async def connect_status(req: ConnectStatusRequest):
     job = get_job(req.job_id)
     if not job:
@@ -558,7 +602,7 @@ async def connect_status(req: ConnectStatusRequest):
     return {"success": True, "action": "none"}
 
 
-@router.post("/send-result")
+@router.post("/send-result", dependencies=[Depends(require_gateway_key)])
 async def send_result(req: SendResultRequest):
     job = get_job(req.job_id)
     if not job:
@@ -609,7 +653,7 @@ async def send_result(req: SendResultRequest):
 
 
 # Optional: raw binary download (better long-term than JSON)
-@router.get("/job-data/{job_id}")
+@router.get("/job-data/{job_id}", dependencies=[Depends(require_gateway_key)])
 def job_data(job_id: str):
     job = get_job(job_id)
     if not job:
@@ -655,13 +699,16 @@ def _build_payload(display_size: str, hex_data: Optional[str], text: Optional[st
 
 
 @router.post("/start")
-async def start_job(req: StartRequest):
+async def start_job(req: StartRequest, current: dict = Depends(get_current_user)):
+    req_user_id = current["id"]
     """Frontend starts a job with only the device name. Hex is attached later."""
     token_id = (req.token_id or req.device_name or "").strip()
     if not token_id:
         return {"success": False, "error": "token_id (device name) required"}
 
-    gateway_name, gw_err = await run_in_threadpool(_gateway_check, req.user_id)
+    gateway_name, gw_err = await run_in_threadpool(
+        _gateway_check, req_user_id, req.gateway_name, (req.display_size or "3.52").strip(), req.panel
+    )
     if gw_err:
         return gw_err
 
@@ -671,6 +718,7 @@ async def start_job(req: StartRequest):
         product_id=req.product_id,
         display_size=(req.display_size or "3.52").strip(),
         gateway_name=gateway_name,
+        user_id=req_user_id,
     )
     update_job(job_id, stage="pending_scan", percent=5, message="Waiting for ESP to scan")
     update_send_status(status="pending", product_id=req.product_id, token_id=token_id)
@@ -684,9 +732,9 @@ async def start_job(req: StartRequest):
 
 
 @router.post("/attach-hex")
-async def attach_hex(req: AttachHexRequest):
+async def attach_hex(req: AttachHexRequest, current: dict = Depends(get_current_user)):
     """Frontend attaches the image data (usually after the ESP reported connected)."""
-    job = get_job(req.job_id)
+    job = _own_job(req.job_id, current)
     if not job:
         return {"success": False, "error": "Job not found"}
 
@@ -697,6 +745,9 @@ async def attach_hex(req: AttachHexRequest):
         return {"success": False, "error": f"payload build failed: {e}"}
     if err:
         return {"success": False, "error": err}
+    bad = await run_in_threadpool(check_payload_colors, current["id"], display_size, payload)
+    if bad:
+        return {"success": False, "error": bad}
 
     await run_in_threadpool(
         attach_job_hex,
@@ -716,7 +767,7 @@ async def attach_hex(req: AttachHexRequest):
     }
 
 
-@router.get("/job-chunk/{job_id}")
+@router.get("/job-chunk/{job_id}", dependencies=[Depends(require_gateway_key)])
 def job_chunk(job_id: str, index: int = 0, size: int = CHUNK_BYTES):
     size = max(512, min(int(size), 30000))
     index = max(0, int(index))
@@ -746,7 +797,7 @@ def job_chunk(job_id: str, index: int = 0, size: int = CHUNK_BYTES):
     }
 
 
-@router.get("/job-hex/{job_id}")
+@router.get("/job-hex/{job_id}", dependencies=[Depends(require_gateway_key)])
 def job_hex(job_id: str):
     """ESP fetches the hex. ready=false means the frontend has not attached it yet: poll again."""
     job = get_job(job_id)

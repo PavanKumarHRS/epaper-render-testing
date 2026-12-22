@@ -9,7 +9,9 @@ import logging
 import re
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.security import get_current_user
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -163,8 +165,8 @@ async def _read_wifi_status() -> dict:
     }
 
 
-@router.post("")
-@router.post("/")
+@router.post("", dependencies=[Depends(get_current_user)])
+@router.post("/", dependencies=[Depends(get_current_user)])
 async def set_wifi(req: WifiRequest):
     """
     Accept credentials and return immediately.
@@ -188,7 +190,7 @@ async def set_wifi(req: WifiRequest):
     }
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(get_current_user)])
 async def wifi_status():
     """Lightweight Pi WiFi status for the UI indicator."""
     try:

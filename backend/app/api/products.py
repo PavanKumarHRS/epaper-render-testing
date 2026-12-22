@@ -1,11 +1,14 @@
 #claid code for bg and logo
 import io
-from fastapi import APIRouter, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 
+from app.api.tags import token_allowed
+from app.security import get_current_user
 from app.services.database import (
+    get_connection,
     get_all_products,
     get_product_by_id,
     add_product,
@@ -33,21 +36,30 @@ class ProductCreate(BaseModel):
 # LIST / CRUD
 # ---------------------------------------------------------------------------
 
+def _owned_product(product_id: int, current: dict) -> dict:
+    """The product if it belongs to the logged-in user, otherwise 404 (do not reveal it exists)."""
+    product = get_product_by_id(product_id)
+    if not product or product.get("user_id") != current["id"]:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
 @router.get("/products")
-def list_products(user_id: Optional[int] = Query(default=None)):
-    """
-    user_id missing → all products (dev)
-    user_id set     → only that user's products
-    """
+def list_products(current: dict = Depends(get_current_user)):
+    """Only the logged-in user's products (the user comes from the token, never from the URL)."""
     try:
-        products = get_all_products(user_id=user_id)
+        products = get_all_products(user_id=current["id"])
         return {"success": True, "data": products}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/products")
-def create_product(product: ProductCreate):
+def create_product(product: ProductCreate, current: dict = Depends(get_current_user)):
+    product.user_id = current["id"]  # whatever the client sent is ignored
+    err = token_allowed(product.user_id, product.display_id)
+    if err:
+        raise HTTPException(status_code=400, detail=err)
     try:
         product_id = add_product(
             displayId=product.display_id,
@@ -99,7 +111,8 @@ HEADER_MAP = {
 
 
 @router.get("/products/export-excel")
-def export_excel(user_id: Optional[int] = Query(default=None)):
+def export_excel(current: dict = Depends(get_current_user)):
+    user_id = current["id"]
     try:
         from openpyxl import Workbook
     except ImportError:
@@ -156,8 +169,9 @@ def export_excel(user_id: Optional[int] = Query(default=None)):
 @router.post("/products/import-excel")
 async def import_excel(
     file: UploadFile = File(...),
-    user_id: Optional[int] = Query(default=None),
+    current: dict = Depends(get_current_user),
 ):
+    user_id = current["id"]
     name = (file.filename or "").lower()
     if not name.endswith((".xlsx", ".xls")):
         return {"success": False, "error": "Upload .xlsx file"}
@@ -196,6 +210,7 @@ async def import_excel(
         }
 
     inserted = updated = skipped = 0
+    invalid = []  # tokens outside the user's assigned range
 
     try:
         for row in rows[1:]:
@@ -211,6 +226,10 @@ async def import_excel(
             display_id = cell("displayId")
             if not display_id:
                 skipped += 1
+                continue
+            if token_allowed(user_id, display_id):
+                skipped += 1
+                invalid.append(display_id)
                 continue
 
             item_name = cell("itemName") or display_id
@@ -268,7 +287,9 @@ async def import_excel(
         "inserted": inserted,
         "updated": updated,
         "skipped": skipped,
-        "message": f"Imported {inserted} new, updated {updated}",
+        "invalid_tokens": invalid[:50],
+        "message": f"Imported {inserted} new, updated {updated}"
+        + (f", skipped {len(invalid)} not in your tag range" if invalid else ""),
     }
 
 
@@ -277,18 +298,19 @@ async def import_excel(
 # ---------------------------------------------------------------------------
 
 @router.get("/products/{product_id}")
-def get_product(product_id: int):
-    product = get_product_by_id(product_id)
-    if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
+def get_product(product_id: int, current: dict = Depends(get_current_user)):
+    product = _owned_product(product_id, current)
     return {"success": True, "data": product}
 
 
 @router.put("/products/{product_id}")
-def edit_product(product_id: int, product: ProductCreate):
-    existing = get_product_by_id(product_id)
-    if not existing:
-        raise HTTPException(status_code=404, detail="Product not found")
+def edit_product(product_id: int, product: ProductCreate, current: dict = Depends(get_current_user)):
+    existing = _owned_product(product_id, current)
+
+    if product.display_id is not None and product.display_id != existing.get("displayId"):
+        err = token_allowed(current["id"], product.display_id)
+        if err:
+            raise HTTPException(status_code=400, detail=err)
 
     update_product(
         product_id=product_id,
@@ -317,10 +339,23 @@ def edit_product(product_id: int, product: ProductCreate):
     return {"success": True, "message": "Product updated"}
 
 
+@router.delete("/products")
+def remove_all_my_products(current: dict = Depends(get_current_user)):
+    """Delete every product of the logged-in user (the mobile app's "Delete All")."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM products WHERE user_id = %s", (current["id"],))
+        deleted = cur.rowcount
+        conn.commit()
+        cur.close()
+        return {"success": True, "deleted": deleted}
+    finally:
+        conn.close()
+
+
 @router.delete("/products/{product_id}")
-def remove_product(product_id: int):
-    existing = get_product_by_id(product_id)
-    if not existing:
-        raise HTTPException(status_code=404, detail="Product not found")
+def remove_product(product_id: int, current: dict = Depends(get_current_user)):
+    _owned_product(product_id, current)
     delete_product(product_id)
     return {"success": True, "message": "Product deleted"}
